@@ -1,22 +1,21 @@
 #include "latch.h"
-#include "../../config/config.h"
+#include <Arduino.h>
 
+// No actuator until Feature 3: GPIO 2 is now the RFID SCK, so the
+// latch only reports its state on Serial. The servo replaces this.
 static bool s_locked = true;
 
 void latch_begin() {
-  pinMode(PIN_LATCH_LED, OUTPUT);
   latch_lock();
 }
 
 void latch_lock() {
   s_locked = true;
-  digitalWrite(PIN_LATCH_LED, LOW);
   Serial.println("[LATCH] locked");
 }
 
 void latch_unlock() {
   s_locked = false;
-  digitalWrite(PIN_LATCH_LED, HIGH);
   Serial.println("[LATCH] unlocked");
 }
 

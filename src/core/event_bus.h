@@ -5,16 +5,19 @@
 // =============================================================
 #pragma once
 #include <Arduino.h>
+#include "../config/config.h"
 
 enum class EventType : uint8_t {
   Key,    // data = key character ('0'..'9', 'A'..'D', '*', '#')
   Tick,   // periodic timer, every TICK_PERIOD_MS
-  // Later features add: CardScanned, DoorOpened, DoorClosed, Motion, ExitButton, WebCommand ...
+  Card,   // uid = card UID as upper-case hex, e.g. "A1B2C3D4"
+  // Later features add: DoorButton, Motion, WebCommand ...
 };
 
 struct Event {
   EventType type;
   int32_t   data;
+  char      uid[UID_STR_LEN + 1];   // only for Card events
 };
 
 void eventBus_begin();

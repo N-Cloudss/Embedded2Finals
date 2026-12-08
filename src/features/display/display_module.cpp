@@ -3,6 +3,7 @@
 #include "../../core/i2c_bus.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <string.h>
 
 namespace {
 
@@ -20,6 +21,12 @@ void drawCentered(const char* text, int16_t y, uint8_t size) {
   oled.getTextBounds(text, 0, y, &x1, &y1, &w, &h);
   oled.setCursor((OLED_WIDTH - (int16_t)w) / 2, y);
   oled.print(text);
+}
+
+// Big text if it fits the width (12 px per char at size 2), else small text
+void drawTitle(const char* text, int16_t y) {
+  if ((int16_t)strlen(text) * 12 <= OLED_WIDTH) drawCentered(text, y, 2);
+  else                                          drawCentered(text, y + 4, 1);
 }
 
 void drawLockIcon(int16_t x, int16_t y, bool open) {
@@ -44,7 +51,7 @@ void drawIdle() {
   oled.setCursor(32, 8);
   oled.print("LOCKED");
   oled.drawFastHLine(0, 30, OLED_WIDTH, SSD1306_WHITE);
-  drawCentered("Type PIN to unlock", 38, 1);
+  drawCentered("Tap card or type PIN", 38, 1);
   drawCentered("*=del  #=OK", 52, 1);
 }
 
@@ -72,18 +79,34 @@ void drawGranted(const DisplayModel& m) {
   oled.setCursor(28, 8);
   oled.print("UNLOCKED");
   oled.drawFastHLine(0, 30, OLED_WIDTH, SSD1306_WHITE);
-  drawCentered("Access granted", 38, 1);
+  drawCentered(m.line1[0] ? m.line1 : "Access granted", 38, 1);
   char buf[24];
   snprintf(buf, sizeof(buf), "Relocking in %us", m.secondsLeft);
   drawCentered(buf, 52, 1);
 }
 
-void drawDenied(const DisplayModel& m) {
-  drawCentered("WRONG PIN", 10, 2);
-  oled.drawFastHLine(0, 32, OLED_WIDTH, SSD1306_WHITE);
-  char buf[24];
-  snprintf(buf, sizeof(buf), "Failed attempts: %u", m.failedAttempts);
-  drawCentered(buf, 42, 1);
+void drawMessage(const DisplayModel& m) {
+  drawTitle(m.title, 6);
+  oled.drawFastHLine(0, 28, OLED_WIDTH, SSD1306_WHITE);
+  drawCentered(m.line1, 36, 1);
+  drawCentered(m.line2, 50, 1);
+}
+
+void drawCooldown(const DisplayModel& m) {
+  drawTitle(m.title, 4);
+  oled.drawFastHLine(0, 24, OLED_WIDTH, SSD1306_WHITE);
+  drawCentered(m.line1, 32, 1);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "Wait %us - %u %s left", m.secondsLeft, m.triesLeft,
+           m.triesLeft == 1 ? "try" : "tries");
+  drawCentered(buf, 50, 1);
+}
+
+void drawBlocked() {
+  drawCentered("BLOCKED", 4, 2);
+  oled.drawFastHLine(0, 24, OLED_WIDTH, SSD1306_WHITE);
+  drawCentered("Too many failures", 32, 1);
+  drawCentered("Master card only", 48, 1);
 }
 
 void render(const DisplayModel& m) {
@@ -94,7 +117,9 @@ void render(const DisplayModel& m) {
     case Screen::Idle:     drawIdle();        break;
     case Screen::PinEntry: drawPinEntry(m);   break;
     case Screen::Granted:  drawGranted(m);    break;
-    case Screen::Denied:   drawDenied(m);     break;
+    case Screen::Message:  drawMessage(m);    break;
+    case Screen::Cooldown: drawCooldown(m);   break;
+    case Screen::Blocked:  drawBlocked();     break;
   }
 }
 

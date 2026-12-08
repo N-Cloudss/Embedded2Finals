@@ -1,6 +1,6 @@
 // =============================================================
 //  latch  -  the door lock actuator
-//  Feature 1: onboard LED (ON = unlocked) + Serial message.
+//  Now: Serial message only (GPIO 2 became the RFID SCK).
 //  Feature 3: same functions drive the servo (0 / 90 degrees).
 // =============================================================
 #pragma once
