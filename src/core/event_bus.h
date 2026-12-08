@@ -10,8 +10,12 @@
 enum class EventType : uint8_t {
   Key,    // data = key character ('0'..'9', 'A'..'D', '*', '#')
   Tick,   // periodic timer, every TICK_PERIOD_MS
-  Card,   // uid = card UID as upper-case hex, e.g. "A1B2C3D4"
-  // Later features add: DoorButton, Motion, WebCommand ...
+  Card,        // uid = card UID as upper-case hex, e.g. "A1B2C3D4"
+  DoorButton,  // inside button pressed (debounced)
+  DoorClosed,  // servo reached the closed angle: door is shut and locked
+  Motion,      // data = 1 motion started (PIR OUT high), 0 = motion stopped
+  LightChanged,// master light switched on or finished fading off
+  // Later features add: WebCommand ...
 };
 
 struct Event {

@@ -6,12 +6,14 @@
 #include "../latch/latch.h"
 #include "../feedback/feedback.h"
 #include "../storage/storage.h"
+#include "../light/light.h"
 #include <ctype.h>
 #include <string.h>
 
 namespace {
 
-enum class State : uint8_t { Locked, EnteringPin, Unlocked, Message, Cooldown, Blocked };
+// Locked = door shut and locked (servo at 0 deg). Open/Closing follow the servo.
+enum class State : uint8_t { Locked, EnteringPin, Open, Closing, Message, Cooldown, Blocked };
 enum class Method : uint8_t { Pin, Card };
 
 constexpr const char* PREF_BLOCKED = "blocked";   // Preferences key: survives reboot
@@ -24,7 +26,7 @@ char     pinBuf[PIN_MAX_LEN + 1] = {0};
 uint8_t  pinLen       = 0;
 uint32_t ticksLeft    = 0;               // countdown for the current state (0 = none)
 
-// Text for the next screen (Granted / Message / Cooldown)
+// Text for the next screen (Open / Message / Cooldown)
 char textTitle[16];
 char textLine1[22];
 char textLine2[22];
@@ -33,7 +35,8 @@ const char* stateName(State s) {
   switch (s) {
     case State::Locked:      return "LOCKED";
     case State::EnteringPin: return "ENTERING_PIN";
-    case State::Unlocked:    return "UNLOCKED";
+    case State::Open:        return "OPEN";
+    case State::Closing:     return "CLOSING";
     case State::Message:     return "MESSAGE";
     case State::Cooldown:    return "COOLDOWN";
     case State::Blocked:     return "BLOCKED";
@@ -66,13 +69,17 @@ void refreshDisplay() {
   strlcpy(m.title, textTitle, sizeof(m.title));
   strlcpy(m.line1, textLine1, sizeof(m.line1));
   strlcpy(m.line2, textLine2, sizeof(m.line2));
-  m.secondsLeft = secondsLeft();
   m.triesLeft   = triesLeft();
+  m.lightOn     = light_isOn();
+  // Countdown only where it is shown: cooldown, and the last seconds before auto-close
+  bool closeWarning = state == State::Open && ticksLeft <= DOOR_CLOSE_WARN_MS / TICK_PERIOD_MS;
+  if (state == State::Cooldown || closeWarning) m.secondsLeft = secondsLeft();
 
   switch (state) {
     case State::Locked:      m.screen = Screen::Idle;     break;
     case State::EnteringPin: m.screen = Screen::PinEntry; m.pinLength = pinLen; break;
-    case State::Unlocked:    m.screen = Screen::Granted;  break;
+    case State::Open:        m.screen = Screen::Open;     break;
+    case State::Closing:     m.screen = Screen::Closing;  break;
     case State::Message:     m.screen = Screen::Message;  break;
     case State::Cooldown:    m.screen = Screen::Cooldown; break;
     case State::Blocked:     m.screen = Screen::Blocked;  break;
@@ -91,6 +98,18 @@ void showMessage(const char* title, const char* line1, const char* line2, State 
   setText(title, line1, line2);
   afterMessage = after;
   enterState(State::Message, MESSAGE_MS);
+}
+
+// ---------------- door (Feature 3) ----------------
+void openDoor(const char* who, const char* note) {
+  latch_unlock();                          // servo sweeps open in the door task
+  setText("", who, note);
+  enterState(State::Open, DOOR_AUTO_CLOSE_MS);   // stays open until button or auto-close
+}
+
+void closeDoor() {
+  latch_lock();                            // LOCKED only once the servo reports DoorClosed
+  enterState(State::Closing, 0);
 }
 
 // ---------------- lockout (Feature 4) ----------------
@@ -124,15 +143,13 @@ void registerFailure(const char* reason, const char* detail) {
 void grantAccess(const AuthResult& user, Method how, bool wasBlocked) {
   failures = 0;                         // any success resets the counter
   feedback_play(Sound::Success);
-  latch_unlock();
   Serial.printf("[SEC] access granted: %s (%s, %s)\n", user.name,
                 user.role == Role::Master ? "master" : "guest",
                 how == Method::Card ? "card" : "PIN");
 
   char greet[22];
   snprintf(greet, sizeof(greet), wasBlocked ? "Unblocked: %s" : "Welcome, %s", user.name);
-  setText("", greet, "");
-  enterState(State::Unlocked, UNLOCK_DURATION_MS);
+  openDoor(greet, "");
 }
 
 // One place decides for both PIN and card, so roles behave the same
@@ -229,9 +246,10 @@ void handleKey(char key) {
       Serial.println("[SEC] keypad disabled while BLOCKED");
       break;
 
-    case State::Unlocked:
+    case State::Open:
+    case State::Closing:
     case State::Cooldown:
-      break;   // keys ignored: door already open / waiting out the cooldown
+      break;   // keys ignored: door open or moving / waiting out the cooldown
   }
 }
 
@@ -250,9 +268,55 @@ void handleCard(const char* uid) {
     case State::Cooldown:
       Serial.println("[SEC] cooldown active, card ignored");
       break;
-    case State::Unlocked:
-      break;                       // door already open
+    case State::Open:
+    case State::Closing:
+      break;                       // door open or moving
   }
+}
+
+void handleDoorButton() {
+  switch (state) {
+    case State::Open:
+      Serial.println("[SEC] button: close door");
+      closeDoor();
+      break;
+
+    case State::Closing:
+      // Someone is in the doorway: reverse, like an automatic gate
+      Serial.println("[SEC] button while closing: re-open");
+      openDoor("Re-opened", "");
+      break;
+
+    default:
+      // Exit from inside needs no PIN. Safety first: this works even when
+      // BLOCKED, so nobody is ever locked in. The block itself stays.
+      if (blocked) Serial.println("[SEC] WARNING: exit button used while BLOCKED (safety override)");
+      else         Serial.println("[SEC] button: exit from inside");
+      clearPin();
+      feedback_play(Sound::KeyBeep);
+      openDoor("Exit (button)", blocked ? "System still BLOCKED" : "");
+      break;
+  }
+}
+
+// ---------------- master light (Feature 6) ----------------
+// Independent of door and lockout: motion is forwarded in every state.
+void handleMotion(bool active) {
+  light_onMotion(active);
+  if (active) {
+    Serial.println("[SEC] motion detected");
+    // TODO (Feature 7 HOME/AWAY + Feature 8 Wi-Fi): if mode == AWAY and the
+    //   last alert was more than 60 s ago -> Telegram "Motion detected".
+  }
+}
+
+void handleLightChanged() {
+  if (state == State::Locked) refreshDisplay();   // only the idle screen shows the bulb
+}
+
+void handleDoorClosed() {
+  if (state != State::Closing) return;     // stale report: the door was re-opened meanwhile
+  enterState(blocked ? State::Blocked : State::Locked, 0);
 }
 
 void handleTick() {
@@ -266,9 +330,10 @@ void handleTick() {
         clearPin();                    // not a failed attempt: nothing was submitted
         enterState(State::Locked, 0);
         break;
-      case State::Unlocked:
-        latch_lock();
-        enterState(State::Locked, 0);
+      case State::Open:
+        Serial.printf("[SEC] door open %lu s: auto-close\n", (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
+        // TODO (Feature 8): Telegram "door was left open, closed automatically"
+        closeDoor();
         break;
       case State::Message:
         enterState(afterMessage, 0);
@@ -279,9 +344,9 @@ void handleTick() {
       default:
         break;
     }
-  } else if (ticksLeft % TICKS_PER_SECOND == 0 &&
-             (state == State::Unlocked || state == State::Cooldown)) {
-    refreshDisplay();            // update the countdown once per second
+  } else if (ticksLeft % TICKS_PER_SECOND == 0) {
+    bool closeWarning = state == State::Open && ticksLeft <= DOOR_CLOSE_WARN_MS / TICK_PERIOD_MS;
+    if (closeWarning || state == State::Cooldown) refreshDisplay();   // countdown once per second
   }
 }
 
@@ -299,9 +364,13 @@ void securityTask(void*) {
   for (;;) {
     if (!eventBus_receive(e)) continue;
     switch (e.type) {
-      case EventType::Key:  handleKey((char)e.data); break;
-      case EventType::Tick: handleTick();            break;
-      case EventType::Card: handleCard(e.uid);       break;
+      case EventType::Key:          handleKey((char)e.data);   break;
+      case EventType::Tick:         handleTick();              break;
+      case EventType::Card:         handleCard(e.uid);         break;
+      case EventType::DoorButton:   handleDoorButton();        break;
+      case EventType::DoorClosed:   handleDoorClosed();        break;
+      case EventType::Motion:       handleMotion(e.data != 0); break;
+      case EventType::LightChanged: handleLightChanged();      break;
     }
   }
 }

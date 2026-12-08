@@ -1,13 +1,14 @@
 // =============================================================
 //  Smart Access & Security Hub
-//  Done: 1 PIN unlock, 2 RFID + roles, 4 staged lockout,
-//        5 (part) buzzer feedback
+//  Done: 1 PIN unlock, 2 RFID + roles, 3 servo door + button,
+//        4 staged lockout, 5 buzzer feedback (code), 6 PIR master light
 //
 //  Board : ESP32S3 Dev Module (Arduino-ESP32 core 2.x or 3.x)
-//  Libs  : Adafruit SSD1306, Adafruit GFX, MFRC522, ArduinoJson
+//  Libs  : Adafruit SSD1306, Adafruit GFX, MFRC522, ArduinoJson, ESP32Servo
 //
 //  setup() only starts the modules. All the work happens in
-//  FreeRTOS tasks:  keypad / rfid -> event bus -> security -> display
+//  FreeRTOS tasks:  keypad / rfid / button / door / pir -> event bus
+//                   -> security -> display, door (servo), buzzer, light
 // =============================================================
 #include "src/config/config.h"
 #include "src/core/event_bus.h"
@@ -20,6 +21,8 @@
 #include "src/features/auth/auth.h"
 #include "src/features/storage/storage.h"
 #include "src/features/latch/latch.h"
+#include "src/features/door_button/door_button.h"
+#include "src/features/light/light.h"
 #include "src/features/security/security.h"
 
 void setup() {
@@ -36,7 +39,9 @@ void setup() {
   if (!rfid_begin())    Serial.println("[ERR] RC522 not answering (check SPI wiring and 3.3 V)");
   storage_begin();   // LittleFS before auth reads users.json
   auth_begin();
-  latch_begin();
+  latch_begin();       // servo to closed before anything can open it
+  door_button_begin();
+  light_begin();     // PIR warm-up (30 s) starts counting here
   feedback_begin(); // buzzer task, before security so sounds can be queued
 
   delay(1000);       // let the boot screen show for a moment

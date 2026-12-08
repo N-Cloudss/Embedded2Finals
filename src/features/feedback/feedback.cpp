@@ -21,7 +21,8 @@ QueueHandle_t soundQueue = nullptr;
 // ---- LEDC wrappers: the API changed between core 2.x and 3.x ----
 bool buzzerAttach() {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  return ledcAttach(PIN_BUZZER, BUZZER_BASE_FREQ_HZ, BUZZER_LEDC_RES_BITS);   // 3.x: by pin
+  // Fixed channel so the master light (channel 2) never shares this timer
+  return ledcAttachChannel(PIN_BUZZER, BUZZER_BASE_FREQ_HZ, BUZZER_LEDC_RES_BITS, BUZZER_LEDC_CHANNEL);
 #else
   if (ledcSetup(BUZZER_LEDC_CHANNEL, BUZZER_BASE_FREQ_HZ, BUZZER_LEDC_RES_BITS) == 0) return false;
   ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CHANNEL);                             // 2.x: by channel

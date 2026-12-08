@@ -30,10 +30,12 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
         ├── rfid/                Feature 2 (RC522 task)
         ├── auth/                Feature 2 (users.json: roles, PINs, guest hours)
         ├── storage/             Feature 2/4 (LittleFS + Preferences)
-        └── latch/               Serial only -> Feature 3 (servo)
+        ├── latch/               Feature 3 (servo = door motor, door task)
+        ├── door_button/         Feature 3 (inside button, interrupt + debounce)
+        └── light/               Feature 6 (PIR task + master light fade task)
 ```
 
-Folders added by later features: `light/` (PIR master light), `network/` (Wi-Fi, Telegram, dashboard, NTP), `watchdog/`, `ota/`.
+Folders added by later features: `network/` (Wi-Fi, Telegram, dashboard, NTP), `watchdog/`, `ota/`.
 
 ### Rules
 - **Only `SmartAccessHub.ino` lives in the root.** It just includes modules and calls their `*_begin()` functions.
@@ -44,19 +46,21 @@ Folders added by later features: `light/` (PIR master light), `network/` (Wi-Fi,
 
 ## Build and flash
 1. Arduino IDE -> Boards Manager -> **esp32 by Espressif** (core 2.x or 3.x).
-2. Library Manager -> **Adafruit SSD1306** (installs Adafruit GFX too), **MFRC522** (by GithubCommunity), **ArduinoJson** (v7).
+2. Library Manager -> **Adafruit SSD1306** (installs Adafruit GFX too), **MFRC522** (by GithubCommunity), **ArduinoJson** (v7), **ESP32Servo** (v6).
 3. Open `SmartAccessHub.ino`, board **ESP32S3 Dev Module**, upload through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled** (GPIO 20, the native USB D+, drives the buzzer).
 4. Upload `data/` to LittleFS (see [docs/wiring.md](docs/wiring.md), Feature 2).
 5. Serial Monitor at **115200**.
 
 ## Current status
 - [x] Feature 1: PIN unlock (keypad + OLED). Test steps in [docs/wiring.md](docs/wiring.md).
-- [ ] Feature 2: RFID with Master/Guest roles + users.json (code done, hardware test pending)
-- [ ] Feature 3: Servo door + door button
-- [ ] Feature 4: Staged lockout (code done, hardware test pending)
-- [ ] Feature 5: PWM feedback (buzzer done, RGB LED pending)
-- [ ] Feature 6: PIR master light
+- [x] Feature 2: RFID with Master/Guest roles + users.json
+- [x] Feature 3: Servo door (automatic door motor) + door button
+- [x] Feature 4: Staged lockout
+- [ ] Feature 5: Buzzer feedback (code done, hardware test pending)
+- [x] Feature 6: PIR master light
 - [ ] Feature 7: HOME/AWAY mode
 - [ ] Feature 8: Wi-Fi (Telegram, dashboard, NTP, log)
 - [ ] Feature 9: Watchdog
 - [ ] Feature 10: OTA
+- [ ] Feature 11: (optional) Bluetooth admin console
+- [ ] Feature 12: RGB LED status (moved to the end)

@@ -37,20 +37,46 @@ constexpr int      PIN_RFID_RST    = 40;
 constexpr uint32_t RFID_POLL_MS    = 100;   // RC522 IRQ is not wired, so the task polls
 constexpr uint32_t RFID_REPEAT_MS  = 1500;  // same card again within this time = ignored
 
-// ---------- Outputs / inputs of later features ----------
-constexpr int      PIN_SERVO        = 4;    // Feature 3 (separate 5 V rail, common GND)
-constexpr int      PIN_DOOR_BUTTON  = 21;   // Feature 3 (INPUT_PULLUP, button to GND)
-constexpr int      PIN_RGB_R        = 6;    // Feature 5 (common cathode, 220 ohm each)
+// ---------- Door: servo = automatic door motor (Feature 3) ----------
+// Servo angle IS the door position: CLOSED_DEG = shut and locked.
+constexpr int      PIN_SERVO           = 4;     // SG90 on the MB102 5 V rail, common GND
+constexpr int      SERVO_MIN_US        = 500;   // SG90 pulse range (0 deg .. 180 deg)
+constexpr int      SERVO_MAX_US        = 2400;
+constexpr int      SERVO_CLOSED_DEG    = 0;
+constexpr int      SERVO_OPEN_DEG      = 90;
+constexpr uint32_t SERVO_OPEN_STEP_MS  = 6;     // per degree: 90 deg in ~0.5 s
+constexpr uint32_t SERVO_CLOSE_STEP_MS = 17;    // per degree: 90 deg in ~1.5 s (slow = safer)
+constexpr uint8_t  DOOR_QUEUE_LENGTH   = 4;
+constexpr uint32_t DOOR_AUTO_CLOSE_MS  = 60000; // door left open this long closes by itself
+constexpr uint32_t DOOR_CLOSE_WARN_MS  = 10000; // OLED counts down during the last 10 s
+
+constexpr int      PIN_DOOR_BUTTON     = 21;    // INPUT_PULLUP, button to GND (GPIO 18 is I2C SDA)
+constexpr uint32_t BUTTON_DEBOUNCE_MS  = 30;
+
+// ---------- Master light + PIR (Feature 6) ----------
+constexpr int      PIN_PIR             = 17;    // HC-SR501 OUT (3.3 V logic even on 5 V supply)
+constexpr int      PIN_MASTER_LIGHT    = 16;    // white LED via 220 ohm
+constexpr uint32_t PIR_WARMUP_MS       = 30000; // HC-SR501 gives false triggers while it settles
+constexpr uint32_t PIR_POLL_MS         = 100;   // OUT stays HIGH during motion: poll the level
+constexpr uint32_t MASTER_LIGHT_ON_MS  = 30000; // stays on this long after the LAST motion
+constexpr uint32_t LIGHT_FADE_IN_MS    = 500;
+constexpr uint32_t LIGHT_FADE_OUT_MS   = 2000;
+constexpr uint32_t LIGHT_FADE_STEP_MS  = 10;
+constexpr uint8_t  LIGHT_LEDC_CHANNEL  = 2;     // timer 1; buzzer is channel 0 = timer 0
+constexpr uint32_t LIGHT_LEDC_FREQ_HZ  = 5000;  // differs from the buzzer: never shares its timer
+constexpr uint8_t  LIGHT_LEDC_RES_BITS = 10;
+constexpr uint8_t  LIGHT_QUEUE_LENGTH  = 4;
+
+// ---------- RGB LED (Feature 12, last on the roadmap) ----------
+constexpr int      PIN_RGB_R        = 6;    // common cathode, 220 ohm each
 constexpr int      PIN_RGB_G        = 7;
 constexpr int      PIN_RGB_B        = 15;
-constexpr int      PIN_MASTER_LIGHT = 16;   // Feature 6 (white LED, 220 ohm)
-constexpr int      PIN_PIR          = 17;   // Feature 6 (HC-SR501 OUT)
 
 // ---------- Buzzer (passive, driven by LEDC PWM) ----------
 // GPIO 20 is also native USB D+: keep "USB CDC On Boot" Disabled and
 // flash/monitor through the UART (CH343) port.
 constexpr int      PIN_BUZZER           = 20;
-constexpr uint8_t  BUZZER_LEDC_CHANNEL  = 0;     // core 2.x only (3.x picks a channel itself)
+constexpr uint8_t  BUZZER_LEDC_CHANNEL  = 0;     // timer 0 (master light uses channel 2 = timer 1)
 constexpr uint8_t  BUZZER_LEDC_RES_BITS = 10;
 constexpr uint32_t BUZZER_BASE_FREQ_HZ  = 2000;  // initial LEDC frequency; each note changes it
 constexpr uint8_t  FEEDBACK_QUEUE_LENGTH = 8;
@@ -74,7 +100,6 @@ constexpr uint32_t COOLDOWN_MS           = 10000;
 constexpr uint32_t TICK_PERIOD_MS     = 100;   // hardware timer fires every 100 ms
 constexpr uint32_t TICKS_PER_SECOND   = 1000 / TICK_PERIOD_MS;
 constexpr uint32_t PIN_ENTRY_MAX_MS   = 60000;  // PIN entry closes 60 s after the FIRST digit (keys don't extend it)
-constexpr uint32_t UNLOCK_DURATION_MS = 5000;  // stays unlocked 5 s (servo + door button come in Feature 3)
 constexpr uint32_t MESSAGE_MS         = 2000;  // denial / notice messages stay 2 s
 
 // ---------- FreeRTOS ----------
@@ -86,9 +111,17 @@ constexpr uint32_t TASK_STACK_KEYPAD   = 3072;
 constexpr uint32_t TASK_STACK_DISPLAY  = 4096;
 constexpr uint32_t TASK_STACK_FEEDBACK = 2048;
 constexpr uint32_t TASK_STACK_RFID     = 4096;
+constexpr uint32_t TASK_STACK_DOOR     = 3072;
+constexpr uint32_t TASK_STACK_BUTTON   = 2048;
+constexpr uint32_t TASK_STACK_LIGHT    = 2048;
+constexpr uint32_t TASK_STACK_PIR      = 2048;
 
 constexpr UBaseType_t TASK_PRIO_SECURITY = 3;
 constexpr UBaseType_t TASK_PRIO_KEYPAD   = 3;
 constexpr UBaseType_t TASK_PRIO_RFID     = 2;
+constexpr UBaseType_t TASK_PRIO_DOOR     = 2;   // servo steps are timed by vTaskDelay, not critical
+constexpr UBaseType_t TASK_PRIO_BUTTON   = 3;
+constexpr UBaseType_t TASK_PRIO_LIGHT    = 2;
+constexpr UBaseType_t TASK_PRIO_PIR      = 2;
 constexpr UBaseType_t TASK_PRIO_DISPLAY  = 1;
 constexpr UBaseType_t TASK_PRIO_FEEDBACK = 2;   // below security: sound must never delay decisions

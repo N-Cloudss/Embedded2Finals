@@ -38,6 +38,17 @@ void drawLockIcon(int16_t x, int16_t y, bool open) {
   oled.drawFastVLine(x + 8, y + 12, 3, SSD1306_BLACK);
 }
 
+// Small bulb in the top-right corner: filled = master light on
+void drawLightStatus(bool on) {
+  const int16_t cx = 119, cy = 5;
+  if (on) oled.fillCircle(cx, cy, 4, SSD1306_WHITE);
+  else    oled.drawCircle(cx, cy, 4, SSD1306_WHITE);
+  oled.fillRect(cx - 2, cy + 5, 5, 3, SSD1306_WHITE);   // screw base
+  oled.setTextSize(1);
+  oled.setCursor(on ? 113 : 110, 14);
+  oled.print(on ? "ON" : "OFF");
+}
+
 // ---------------- screens ----------------
 void drawBoot() {
   drawCentered("SMART ACCESS", 6, 1);
@@ -45,7 +56,8 @@ void drawBoot() {
   drawCentered("starting...", 50, 1);
 }
 
-void drawIdle() {
+void drawIdle(const DisplayModel& m) {
+  drawLightStatus(m.lightOn);
   drawLockIcon(6, 6, false);
   oled.setTextSize(2);
   oled.setCursor(32, 8);
@@ -73,16 +85,27 @@ void drawPinEntry(const DisplayModel& m) {
   drawCentered("* on empty = cancel", 56, 1);
 }
 
-void drawGranted(const DisplayModel& m) {
+void drawOpen(const DisplayModel& m) {
   drawLockIcon(6, 8, true);
   oled.setTextSize(2);
-  oled.setCursor(28, 8);
-  oled.print("UNLOCKED");
+  oled.setCursor(40, 8);
+  oled.print("OPEN");
   oled.drawFastHLine(0, 30, OLED_WIDTH, SSD1306_WHITE);
-  drawCentered(m.line1[0] ? m.line1 : "Access granted", 38, 1);
-  char buf[24];
-  snprintf(buf, sizeof(buf), "Relocking in %us", m.secondsLeft);
-  drawCentered(buf, 52, 1);
+  drawCentered(m.line1, 36, 1);
+  if (m.secondsLeft) {                          // last seconds before auto-close
+    char buf[24];
+    snprintf(buf, sizeof(buf), "Auto-close in %us", m.secondsLeft);
+    drawCentered(buf, 52, 1);
+  } else {
+    drawCentered(m.line2[0] ? m.line2 : "Button = close", 52, 1);
+  }
+}
+
+void drawClosing() {
+  drawCentered("CLOSING...", 6, 2);
+  oled.drawFastHLine(0, 28, OLED_WIDTH, SSD1306_WHITE);
+  drawCentered("Door is moving", 36, 1);
+  drawCentered("Button = re-open", 50, 1);
 }
 
 void drawMessage(const DisplayModel& m) {
@@ -114,9 +137,10 @@ void render(const DisplayModel& m) {
   oled.setTextColor(SSD1306_WHITE);
   switch (m.screen) {
     case Screen::Boot:     drawBoot();        break;
-    case Screen::Idle:     drawIdle();        break;
+    case Screen::Idle:     drawIdle(m);       break;
     case Screen::PinEntry: drawPinEntry(m);   break;
-    case Screen::Granted:  drawGranted(m);    break;
+    case Screen::Open:     drawOpen(m);       break;
+    case Screen::Closing:  drawClosing();     break;
     case Screen::Message:  drawMessage(m);    break;
     case Screen::Cooldown: drawCooldown(m);   break;
     case Screen::Blocked:  drawBlocked();     break;
