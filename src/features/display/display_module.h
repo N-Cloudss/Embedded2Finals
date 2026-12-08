@@ -20,7 +20,6 @@ struct DisplayModel {
   Screen  screen         = Screen::Boot;
   uint8_t pinLength      = 0;   // digits typed so far
   uint8_t secondsLeft    = 0;   // countdown shown on screen
-  uint8_t secondsTotal   = 0;   // for the progress bar
   uint8_t failedAttempts = 0;
 };
 

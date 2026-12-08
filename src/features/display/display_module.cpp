@@ -52,10 +52,6 @@ void drawPinEntry(const DisplayModel& m) {
   oled.setTextSize(1);
   oled.setCursor(0, 0);
   oled.print("Enter PIN");
-  char t[6];
-  snprintf(t, sizeof(t), "%2us", m.secondsLeft);
-  oled.setCursor(OLED_WIDTH - 18, 0);
-  oled.print(t);
 
   // PIN slots: '*' for typed digits, '_' for empty ones
   oled.setTextSize(2);
@@ -66,13 +62,8 @@ void drawPinEntry(const DisplayModel& m) {
     oled.print(i < m.pinLength ? '*' : '_');
   }
 
-  // Time-left bar
-  oled.drawRect(0, 42, OLED_WIDTH, 7, SSD1306_WHITE);
-  if (m.secondsTotal) {
-    int16_t fill = (int32_t)(OLED_WIDTH - 4) * m.secondsLeft / m.secondsTotal;
-    oled.fillRect(2, 44, fill, 3, SSD1306_WHITE);
-  }
-  drawCentered("*=del  #=OK", 55, 1);
+  drawCentered("*=del  #=OK", 46, 1);
+  drawCentered("* on empty = cancel", 56, 1);
 }
 
 void drawGranted(const DisplayModel& m) {

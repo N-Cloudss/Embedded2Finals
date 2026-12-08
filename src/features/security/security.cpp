@@ -4,6 +4,7 @@
 #include "../display/display_module.h"
 #include "../auth/auth.h"
 #include "../latch/latch.h"
+#include "../feedback/feedback.h"
 #include <ctype.h>
 #include <string.h>
 
@@ -44,10 +45,8 @@ void refreshDisplay() {
       m.screen = Screen::Idle;
       break;
     case State::EnteringPin:
-      m.screen       = Screen::PinEntry;
-      m.pinLength    = pinLen;
-      m.secondsLeft  = secondsLeft();
-      m.secondsTotal = PIN_TIMEOUT_MS / 1000;
+      m.screen    = Screen::PinEntry;
+      m.pinLength = pinLen;
       break;
     case State::Unlocked:
       m.screen      = Screen::Granted;
@@ -78,10 +77,12 @@ void submitPin() {
 
   if (ok) {
     failedAttempts = 0;
+    feedback_play(Sound::Success);
     latch_unlock();
     enterState(State::Unlocked, UNLOCK_DURATION_MS);
   } else {
     failedAttempts++;
+    feedback_play(Sound::Fail);
     // TODO (lockout feature): if failedAttempts >= MAX_ATTEMPTS -> State::Lockout
     enterState(State::Denied, DENIED_MESSAGE_MS);
   }
@@ -89,18 +90,18 @@ void submitPin() {
 
 void handleKey(char key) {
   Serial.printf("[SEC] key '%c'\n", key);
+  feedback_play(Sound::KeyBeep);   // every press gets a click, even if ignored
 
   switch (state) {
     case State::Locked:
       if (isdigit((unsigned char)key)) {          // first digit starts PIN entry
         clearPin();
         pinBuf[pinLen++] = key;
-        enterState(State::EnteringPin, PIN_TIMEOUT_MS);
+        enterState(State::EnteringPin, PIN_ENTRY_MAX_MS);   // fixed limit, later keys don't reset it
       }
       break;
 
     case State::EnteringPin:
-      ticksLeft = PIN_TIMEOUT_MS / TICK_PERIOD_MS;  // each key resets the timeout
       if (isdigit((unsigned char)key)) {
         if (pinLen < PIN_MAX_LEN) pinBuf[pinLen++] = key;
         refreshDisplay();
@@ -129,8 +130,8 @@ void handleTick() {
   if (ticksLeft == 0) {          // countdown finished
     switch (state) {
       case State::EnteringPin:
-        Serial.println("[SEC] PIN entry timed out");
-        clearPin();
+        Serial.printf("[SEC] PIN entry expired (%lu s limit)\n", (unsigned long)(PIN_ENTRY_MAX_MS / 1000));
+        clearPin();                    // not a failed attempt: nothing was submitted
         enterState(State::Locked, 0);
         break;
       case State::Unlocked:
@@ -144,7 +145,7 @@ void handleTick() {
         break;
     }
   } else if (ticksLeft % TICKS_PER_SECOND == 0 &&
-             (state == State::EnteringPin || state == State::Unlocked)) {
+             state == State::Unlocked) {
     refreshDisplay();            // update the countdown once per second
   }
 }

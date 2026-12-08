@@ -55,22 +55,33 @@ char scanMatrix() {
 }
 
 void keypadTask(void*) {
+  char lastKey = 0;   // key currently held (0 = none), so one press = one event
   for (;;) {
-    // Sleep until the external interrupt fires
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    vTaskDelay(pdMS_TO_TICKS(KEY_DEBOUNCE_MS));   // debounce press
+    if (KEYPAD_USE_INT) {
+      // Interrupt wakes us early; the timeout is a backup poll
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(KEYPAD_POLL_MS));
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(KEYPAD_POLL_MS));
+    }
 
     char key = scanMatrix();
-    if (key) {
-      Event e{EventType::Key, key};
-      eventBus_post(e);
-
-      // Wait for release so a held key only counts once
-      while (scanMatrix() != 0) vTaskDelay(pdMS_TO_TICKS(20));
-      vTaskDelay(pdMS_TO_TICKS(KEY_DEBOUNCE_MS)); // debounce release
+    if (key && !lastKey) {
+      // New press: wait out contact bounce, then confirm with a second scan
+      vTaskDelay(pdMS_TO_TICKS(KEY_DEBOUNCE_MS));
+      if (scanMatrix() == key) {
+        lastKey = key;
+        Serial.printf("[KEYPAD] '%c'\n", key);
+        Event e{EventType::Key, key};
+        eventBus_post(e);
+      }
+    } else if (!key && lastKey) {
+      // Release must also be stable, or a bounce would look like a new press
+      vTaskDelay(pdMS_TO_TICKS(KEY_DEBOUNCE_MS));
+      if (scanMatrix() == 0) lastKey = 0;
     }
+
     // Our own scanning toggles INT; drop those extra notifications
-    ulTaskNotifyTake(pdTRUE, 0);
+    if (KEYPAD_USE_INT) ulTaskNotifyTake(pdTRUE, 0);
   }
 }
 
@@ -88,7 +99,10 @@ bool keypad_begin() {
   xTaskCreatePinnedToCore(keypadTask, "keypad", TASK_STACK_KEYPAD, nullptr,
                           TASK_PRIO_KEYPAD, &keypadTaskHandle, APP_CORE);
 
-  pinMode(PIN_KEYPAD_INT, INPUT_PULLUP);   // PCF8574 INT is open-drain
-  attachInterrupt(digitalPinToInterrupt(PIN_KEYPAD_INT), onKeypadInterrupt, FALLING);
+  if (KEYPAD_USE_INT) {
+    pinMode(PIN_KEYPAD_INT, INPUT_PULLUP);   // PCF8574 INT is open-drain
+    attachInterrupt(digitalPinToInterrupt(PIN_KEYPAD_INT), onKeypadInterrupt, FALLING);
+  }
+  Serial.println(KEYPAD_USE_INT ? "[KEYPAD] ready (interrupt)" : "[KEYPAD] ready (polling)");
   return true;
 }

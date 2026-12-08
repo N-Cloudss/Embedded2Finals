@@ -25,12 +25,13 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
     └── features/                <- one folder per feature
         ├── keypad/              Feature 1
         ├── display/             Feature 1 (OLED task)
+        ├── feedback/            Feature 5 (buzzer task; RGB LED later)
         ├── security/            state machine (grows with each feature)
         ├── auth/                Feature 1 stub -> Feature 2 (users.json)
         └── latch/               Feature 1 stub -> Feature 3 (servo)
 ```
 
-Folders added by later features: `rfid/`, `storage/`, `feedback/` (buzzer + RGB), `light/` (PIR master light), `network/` (Wi-Fi, Telegram, dashboard, NTP), `watchdog/`, `ota/`.
+Folders added by later features: `rfid/`, `storage/`, `light/` (PIR master light), `network/` (Wi-Fi, Telegram, dashboard, NTP), `watchdog/`, `ota/`.
 
 ### Rules
 - **Only `SmartAccessHub.ino` lives in the root.** It just includes modules and calls their `*_begin()` functions.
@@ -42,7 +43,7 @@ Folders added by later features: `rfid/`, `storage/`, `feedback/` (buzzer + RGB)
 ## Build and flash
 1. Arduino IDE -> Boards Manager -> **esp32 by Espressif** (core 2.x or 3.x).
 2. Library Manager -> **Adafruit SSD1306** (installs Adafruit GFX too).
-3. Open `SmartAccessHub.ino`, board **ESP32 Dev Module**, upload.
+3. Open `SmartAccessHub.ino`, board **ESP32S3 Dev Module**, upload through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled** (GPIO 20, the native USB D+, drives the buzzer).
 4. Serial Monitor at **115200**.
 
 ## Current status
@@ -50,7 +51,7 @@ Folders added by later features: `rfid/`, `storage/`, `feedback/` (buzzer + RGB)
 - [ ] Feature 2: RFID with Master/Guest roles + users.json
 - [ ] Feature 3: Servo door + door button
 - [ ] Feature 4: Staged lockout
-- [ ] Feature 5: PWM feedback (buzzer, RGB LED)
+- [ ] Feature 5: PWM feedback (buzzer done, RGB LED pending)
 - [ ] Feature 6: PIR master light
 - [ ] Feature 7: HOME/AWAY mode
 - [ ] Feature 8: Wi-Fi (Telegram, dashboard, NTP, log)
