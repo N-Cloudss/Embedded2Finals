@@ -1,0 +1,14 @@
+# Wi-Fi / Telegram credentials - never commit
+src/config/secrets.h
+
+# Build output
+build/
+.pio/
+*.bin
+*.elf
+
+# Editors / OS
+.vscode/
+.DS_Store
+
+CLAUDE.md

@@ -1,0 +1,4 @@
+[
+  { "uid": "A1B2C3D4", "name": "Owner", "role": "master", "pin": "1234" },
+  { "uid": "E5F6A7B8", "name": "Guest", "role": "guest",  "pin": "5678", "hours": "08:00-17:00" }
+]
