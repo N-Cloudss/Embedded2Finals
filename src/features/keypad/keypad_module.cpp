@@ -1,6 +1,7 @@
 #include "keypad_module.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
+#include "../watchdog/watchdog.h"
 #include "../../core/i2c_bus.h"
 
 namespace {
@@ -55,8 +56,10 @@ char scanMatrix() {
 }
 
 void keypadTask(void*) {
+  watchdog_register();
   char lastKey = 0;   // key currently held (0 = none), so one press = one event
   for (;;) {
+    watchdog_feed();
     if (KEYPAD_USE_INT) {
       // Interrupt wakes us early; the timeout is a backup poll
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(KEYPAD_POLL_MS));

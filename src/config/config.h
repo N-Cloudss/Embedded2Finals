@@ -9,6 +9,13 @@
 #pragma once
 #include <Arduino.h>
 
+// ---------- Firmware version (Feature 10) ----------
+// Bump before exporting a .bin for OTA: the OLED boot screen, dashboard and
+// Telegram /status show it, and Telegram reports the change after the update.
+#ifndef FIRMWARE_VERSION            // tools/build_bin.sh can override it for a test build
+#define FIRMWARE_VERSION "1.0.0"
+#endif
+
 // ---------- I2C bus (shared by OLED + PCF8574 keypad) ----------
 constexpr int      PIN_I2C_SDA   = 18;
 constexpr int      PIN_I2C_SCL   = 8;
@@ -115,7 +122,6 @@ constexpr uint32_t WEB_POLL_MS         = 5;      // network task loop period (ha
 // ---------- Telegram bot (Feature 8B) ----------
 constexpr const char* TG_HOST          = "api.telegram.org";
 constexpr uint8_t  TG_POLL_TIMEOUT_S   = 2;      // getUpdates long-poll: alerts wait at most ~2 s
-constexpr uint16_t TG_HTTP_TIMEOUT_MS  = 8000;   // must be longer than the long-poll
 constexpr uint32_t TG_ERROR_RETRY_MS   = 5000;   // pause after a failed request
 constexpr uint8_t  TG_OUT_QUEUE_LENGTH = 10;     // queued alerts while offline; oldest dropped when full
 constexpr size_t   TG_TEXT_LEN         = 320;    // one queued message
@@ -128,6 +134,19 @@ constexpr const char* LOG_OLD_FILE     = "/access_log.old.csv";  // previous fil
 constexpr size_t   LOG_MAX_BYTES       = 50 * 1024;  // rotate at 50 KB (at most ~100 KB in total)
 constexpr uint8_t  LOG_RECENT          = 20;     // newest entries kept in RAM for the dashboard
 constexpr uint8_t  LOG_QUEUE_LENGTH    = 16;
+
+// ---------- Watchdog (Feature 9) ----------
+constexpr uint32_t WDT_TIMEOUT_S       = 10;     // a watched task silent this long -> reboot
+constexpr uint32_t WDT_WAIT_MS         = 1000;   // watched tasks never block longer than this
+constexpr uint32_t WDT_MSG_MS          = 3000;   // "WATCHDOG RESET" on the OLED after such a reboot
+// Telegram HTTPS steps, each well under WDT_TIMEOUT_S (the task feeds between them)
+constexpr uint32_t TG_CONNECT_MS       = 3000;   // TCP connect
+constexpr uint32_t TG_HANDSHAKE_S      = 4;      // TLS handshake
+constexpr uint32_t TG_READ_MS          = 4000;   // reply (long-poll holds it up to TG_POLL_TIMEOUT_S)
+
+// ---------- OTA (Feature 10) ----------
+constexpr uint32_t OTA_CONFIRM_MS      = 30000;  // new firmware must run this long before it is kept
+constexpr uint32_t OTA_REBOOT_DELAY_MS = 1500;   // after success: let the page and log finish
 
 // ---------- Timing (periodic timer interrupt) ----------
 constexpr uint32_t TICK_PERIOD_MS     = 100;   // hardware timer fires every 100 ms

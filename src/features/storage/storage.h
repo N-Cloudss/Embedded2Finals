@@ -12,3 +12,5 @@
 bool storage_begin();                                   // mounts LittleFS; false if it failed
 bool storage_loadFlag(const char* key, bool fallback);  // read a saved bool
 void storage_saveFlag(const char* key, bool value);     // write it (survives reboot)
+void storage_loadString(const char* key, char* out, size_t size);  // "" if missing
+void storage_saveString(const char* key, const char* value);

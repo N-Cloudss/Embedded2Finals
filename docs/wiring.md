@@ -296,6 +296,77 @@ No new wiring. HTTPS to `api.telegram.org`, certificate checked against the Go D
 12. Hotspot off, trigger an alert (e.g. auto-close), hotspot on -> the alert arrives after reconnecting,
     with the original time in brackets.
 
+## Feature 9: Watchdog
+No wiring. The ESP-IDF **Task Watchdog** reboots the chip when a watched task stops checking in
+for **10 s** (`WDT_TIMEOUT_S`). Watched: `security`, `keypad`, `rfid`, `display`, `network`,
+`telegram`, plus the idle task of both cores (catches a task stuck in a busy loop).
+Each watched task feeds the watchdog on every loop and never waits longer than 1 s.
+Telegram feeds between the HTTPS steps (connect 3 s, TLS handshake 4 s, reply 4 s).
+Not watched: `door`, `light`, `pir`, `feedback`, `log`, `button` (they sleep on their queues
+until there is work, which is normal for them).
+
+After a watchdog reset: Serial `[WDT] !! restarted by the watchdog`, OLED **WATCHDOG RESET**
+for 3 s, log `system | WDT RESET`, Telegram "System restarted automatically by the watchdog".
+BLOCKED, HOME/AWAY and PIR off are in Preferences and come back unchanged.
+Not kept: an open door closes (the servo goes to 0 deg at boot) and 1-2 failed attempts are
+forgotten (that count is only in RAM; a power cut resets it the same way).
+
+### Test
+1. Boot: Serial `[WDT] task watchdog 10 s` and `[WDT] watching task '...'` for the 6 tasks.
+   Leave it running a few minutes: no unexpected reboots (also while Telegram is polling).
+2. Set **AWAY** and type 3 wrong PINs (**BLOCKED**).
+3. Telegram `/hang` -> "stop the security task on purpose?" -> **Yes, hang**. Reply "Security task
+   stopped...", OLED **WDT DEMO / Security task hung**; keypad and cards do nothing.
+4. About 10 s later the board reboots by itself (Serial shows `task_wdt: ... security`).
+5. After boot: OLED **WATCHDOG RESET / (demo /hang)**, then **BLOCKED**; idle mode still AWAY.
+   Telegram: "System restarted automatically by the watchdog. Cause: task security (demo /hang)".
+   Log: `telegram | HANG | watchdog demo`, then `system | WDT RESET`.
+6. `/hang` -> **Cancel** -> "Cancelled.", nothing happens. A `/hang` button older than 2 min is refused.
+
+## Feature 10: OTA firmware update
+No wiring. The partition scheme already has two app slots (`default_8MB`: app0 + app1,
+3.2 MB each); a new firmware is written to the slot that is **not** running.
+
+### Make the .bin (Mac)
+1. Bump `FIRMWARE_VERSION` in `src/config/config.h` (e.g. `"1.0.1"`).
+2. `tools/build_bin.sh` (uses `arduino-cli compile --export-binaries`; board settings come from
+   `sketch.yaml`). For a test without editing config.h: `tools/build_bin.sh 1.0.1`.
+3. File to upload: `build/esp32.esp32.esp32s3/SmartAccessHub.ino.bin`.
+   **Not** `*.merged.bin`, `*.bootloader.bin` or `*.partitions.bin` (USB flashing only).
+   Arduino IDE alternative: **Sketch > Export Compiled Binary** (same folder).
+
+### Update
+1. Dashboard -> **Firmware update (OTA)** (or `http://smartaccess.local/update`), login as usual.
+2. Choose the `.bin`, type the **OTA_PASSWORD** from secrets.h, **Upload and install**.
+3. Page and OLED show the progress (**UPDATING x%**). The door closes first if it is open;
+   keypad, cards, web/Telegram Open are ignored. The exit button still opens the door (safety).
+4. Success: OLED **UPDATE OK / Rebooting...**, the board restarts into the new version.
+5. Do **not** press reset during the first 30 s after the update: the new firmware is on probation
+   and a reset then counts as a failed start (rollback).
+
+### Why a failed update cannot brick the board
+- The image goes into the other app slot; the running one is never touched. Only a complete image
+  that passes the checks (magic byte, chip type, SHA-256) is marked for boot.
+- Rollback: the new firmware is kept only after it has run **30 s** (`OTA_CONFIRM_MS`). If it
+  crashes or the watchdog resets it before that, the bootloader goes back to the old firmware.
+- If USB flashing is ever needed again, it still works as before.
+
+### Test
+1. Boot screen shows `firmware v1.0.0`; dashboard meta line `Firmware v1.0.0`; Telegram `/status`
+   `Firmware: 1.0.0`.
+2. `tools/build_bin.sh 1.0.1`, upload it at /update with the right OTA password: progress bar on the
+   page and the OLED, then reboot. Boot screen `firmware v1.0.1`.
+   About 30 s after boot: Serial `[OTA] new firmware confirmed`, Telegram
+   "Firmware updated: 1.0.0 -> 1.0.1 (over Wi-Fi)", log `system | FIRMWARE | 1.0.0 -> 1.0.1`.
+3. Wrong OTA password -> page "Failed: wrong OTA password", nothing written, log `DENIED`.
+4. Wrong file (e.g. `users.json` renamed to `.bin`) -> "Failed: ..." (magic byte), OLED
+   **UPDATE FAILED / Old firmware kept**, Telegram "Firmware update failed", still 1.0.0.
+5. Pull the Wi-Fi (hotspot off) halfway through an upload -> upload interrupted, OLED UPDATE FAILED,
+   old firmware keeps running.
+6. Open the door, then start an upload -> the door closes first; keypad ignored until it finishes.
+7. Rollback (optional): upload a new version and press **RST** within 30 s of its first boot -> the
+   board comes back on the old version; Telegram "The new firmware failed to start and was rolled back".
+
 ## Feature 5: Buzzer
 
 A passive buzzer needs a square wave (LEDC PWM) to make sound; an active buzzer

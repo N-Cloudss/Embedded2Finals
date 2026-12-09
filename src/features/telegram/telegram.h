@@ -25,6 +25,7 @@ enum class TgButtons : uint8_t {
   StatusOnly,    // View status
   MotionAlert,   // View status / Set HOME
   ConfirmOpen,   // Yes, open / Cancel
+  ConfirmHang,   // Yes, hang / Cancel (watchdog demo)
 };
 
 void telegram_begin();   // after network_begin()

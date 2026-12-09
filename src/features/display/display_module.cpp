@@ -1,6 +1,7 @@
 #include "display_module.h"
 #include "../../config/config.h"
 #include "../../core/i2c_bus.h"
+#include "../watchdog/watchdog.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <string.h>
@@ -55,7 +56,8 @@ void drawLightStatus(bool on, bool pirEnabled) {
 void drawBoot() {
   drawCentered("SMART ACCESS", 6, 1);
   drawCentered("HUB", 20, 2);
-  drawCentered("starting...", 50, 1);
+  drawCentered("firmware v" FIRMWARE_VERSION, 42, 1);
+  drawCentered("starting...", 54, 1);
 }
 
 void drawIdle(const DisplayModel& m) {
@@ -161,6 +163,18 @@ void drawBlocked() {
   drawCentered("Master card only", 48, 1);
 }
 
+// Firmware upload (Feature 10): title, percent and a progress bar
+void drawUpdating(const DisplayModel& m) {
+  drawTitle(m.title, 4);
+  oled.drawFastHLine(0, 24, OLED_WIDTH, SSD1306_WHITE);
+  char pct[8];
+  snprintf(pct, sizeof(pct), "%u%%", m.progress);
+  drawCentered(pct, 30, 1);
+  oled.drawRect(4, 41, OLED_WIDTH - 8, 8, SSD1306_WHITE);
+  oled.fillRect(6, 43, (OLED_WIDTH - 12) * m.progress / 100, 4, SSD1306_WHITE);
+  drawCentered(m.line1, 54, 1);
+}
+
 void render(const DisplayModel& m) {
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
@@ -174,12 +188,16 @@ void render(const DisplayModel& m) {
     case Screen::Message:  drawMessage(m);    break;
     case Screen::Cooldown: drawCooldown(m);   break;
     case Screen::Blocked:  drawBlocked();     break;
+    case Screen::Updating: drawUpdating(m);   break;
   }
 }
 
 void displayTask(void*) {
+  watchdog_register();
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // wait for a display_show()
+    watchdog_feed();
+    // Wait for a display_show(), but wake every WDT_WAIT_MS to check in
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WDT_WAIT_MS)) == 0) continue;
 
     DisplayModel local;
     xSemaphoreTake(modelMutex, portMAX_DELAY);

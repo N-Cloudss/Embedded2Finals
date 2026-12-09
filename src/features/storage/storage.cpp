@@ -62,3 +62,18 @@ void storage_saveFlag(const char* key, bool value) {
   prefs.putBool(key, value);
   prefs.end();
 }
+
+void storage_loadString(const char* key, char* out, size_t size) {
+  Preferences prefs;
+  prefs.begin(PREFS_NAMESPACE, true);
+  out[0] = '\0';
+  if (prefs.isKey(key)) prefs.getString(key, out, size);
+  prefs.end();
+}
+
+void storage_saveString(const char* key, const char* value) {
+  Preferences prefs;
+  prefs.begin(PREFS_NAMESPACE, false);
+  prefs.putString(key, value);
+  prefs.end();
+}

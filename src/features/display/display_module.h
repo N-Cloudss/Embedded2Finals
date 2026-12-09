@@ -18,6 +18,7 @@ enum class Screen : uint8_t {
   Message,    // title + 2 lines, e.g. WRONG PIN / UNKNOWN CARD / Outside schedule
   Cooldown,   // 2nd failure: title = reason, countdown + tries left
   Blocked,    // 3rd failure: only the master card helps
+  Updating,   // OTA firmware upload: title + progress bar (Feature 10)
 };
 
 struct DisplayModel {
@@ -25,6 +26,7 @@ struct DisplayModel {
   uint8_t pinLength   = 0;    // digits typed so far
   uint8_t secondsLeft = 0;    // countdown shown on screen (0 = none)
   uint8_t triesLeft   = 0;    // before the system blocks
+  uint8_t progress    = 0;    // OTA percent (Updating screen)
   bool    lightOn     = false;// master light state, shown on the idle screen
   bool    pirEnabled  = true; // false = PIR switched off on the dashboard (crossed bulb)
   bool    away        = false;// HOME/AWAY mode, shown on the idle screen

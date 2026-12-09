@@ -18,12 +18,15 @@ enum class EventType : uint8_t {
   ModeChanged, // HOME/AWAY changed (data = 1 AWAY, 0 HOME), from any task
   RemoteCommand,// dashboard (later Telegram) button, data = remoteCmd_pack(cmd, source)
   NetConnected,// Wi-Fi up, data = IPv4 address (network task)
-  // Later features add: Telegram commands reuse RemoteCommand
+  OtaStarted,  // firmware upload accepted (network task, Feature 10)
+  OtaProgress, // data = percent written
+  OtaFinished, // data = 1 success (reboot follows), 0 failed (old firmware kept)
 };
 
 // Remote commands (Feature 8): the dashboard and later Telegram only ASK;
 // the security task decides, exactly like for a key press or a card.
-enum class RemoteCmd    : uint8_t { Open, Close, SetAway, SetHome, Unblock, PirOn, PirOff };
+// Hang = Telegram watchdog demo (Feature 9): the security task stops on purpose
+enum class RemoteCmd    : uint8_t { Open, Close, SetAway, SetHome, Unblock, PirOn, PirOff, Hang };
 enum class RemoteSource : uint8_t { Web, Telegram };
 inline int32_t      remoteCmd_pack(RemoteCmd c, RemoteSource s) { return (int32_t)c | ((int32_t)s << 8); }
 inline RemoteCmd    remoteCmd_cmd(int32_t data)    { return (RemoteCmd)(data & 0xFF); }

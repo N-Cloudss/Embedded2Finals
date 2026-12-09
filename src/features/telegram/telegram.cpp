@@ -7,6 +7,8 @@
 #include "../home_mode/home_mode.h"
 #include "../light/light.h"
 #include "../access_log/access_log.h"
+#include "../ota/ota.h"
+#include "../watchdog/watchdog.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -34,7 +36,18 @@ int32_t          nextUpdate = 0;      // getUpdates offset (confirms handled upd
 
 // ---------------- HTTPS ----------------
 // POST a JSON body to a Bot API method. Returns the HTTP code (<= 0 = network error).
+// The watchdog is fed between the steps; each step has its own time limit
+// (TCP connect, TLS handshake, reply), all well under WDT_TIMEOUT_S.
 int apiCall(const char* method, const JsonDocument& body, JsonDocument* reply) {
+  watchdog_feed();
+  if (!tls.connected()) {
+    if (!tls.connect(TG_HOST, 443, (int32_t)TG_CONNECT_MS)) {
+      Serial.printf("[TG] %s: cannot connect to %s\n", method, TG_HOST);
+      tls.stop();
+      return -1;
+    }
+    watchdog_feed();                   // HTTPClient reuses this open connection
+  }
   String url = String("https://") + TG_HOST + "/bot" + TELEGRAM_BOT_TOKEN + "/" + method;
   if (!http.begin(tls, url)) return -1;
   http.addHeader("Content-Type", "application/json");
@@ -85,6 +98,11 @@ void addKeyboard(JsonDocument& body, TgButtons buttons) {
       addButton(r, "Yes, open", "open_yes");  addButton(r, "Cancel", "cancel");
       break;
     }
+    case TgButtons::ConfirmHang: {
+      JsonArray r = rows.add<JsonArray>();
+      addButton(r, "Yes, hang", "hang_yes");  addButton(r, "Cancel", "cancel");
+      break;
+    }
     case TgButtons::None:
       break;
   }
@@ -119,6 +137,7 @@ String statusText(const char* title) {
   if (strcmp(s.security, "BLOCKED") != 0) { t += " ("; t += s.triesLeft; t += " tries left)"; }
   t += "\nLight: ";    t += light_pirEnabled() ? (light_isOn() ? "ON" : "OFF") : "PIR off";
   t += "\nTime: ";     t += now; t += " WIB";
+  t += "\nFirmware: "; t += FIRMWARE_VERSION;
   return t;
 }
 
@@ -171,6 +190,17 @@ void handleCommand(String cmd, const char* from, uint32_t msgDate) {
       accessLog_add(LogMethod::Telegram, from, "DENIED", "expired open button");
     } else {
       postRemote(RemoteCmd::Open);
+    }
+  } else if (cmd == "/hang") {
+    sendNow("Watchdog demo: stop the security task on purpose?\n"
+            "The keypad and OLED freeze and the board restarts by itself in about 10 s.",
+            TgButtons::ConfirmHang);
+  } else if (cmd == "hang_yes") {
+    time_t now = time(nullptr);
+    if (msgDate && now > (time_t)msgDate + (time_t)TG_BUTTON_MAX_AGE_S) {
+      sendNow("That confirmation expired. Send /hang again.", TgButtons::None);
+    } else {
+      postRemote(RemoteCmd::Hang);
     }
   } else if (cmd == "cancel") {
     sendNow("Cancelled.", TgButtons::None);
@@ -257,7 +287,7 @@ void registerCommands() {
     {"status", "Door, mode, security, light, time"}, {"log", "Last 10 log entries"},
     {"open", "Open the door (asks to confirm)"},    {"close", "Close the door"},
     {"away", "Set AWAY mode"},                       {"home", "Set HOME mode"},
-    {"menu", "Show the buttons"},
+    {"menu", "Show the buttons"},              {"hang", "Watchdog demo (board restarts)"},
   };
   for (auto& c : cmds) {
     JsonObject o = list.add<JsonObject>();
@@ -268,16 +298,20 @@ void registerCommands() {
 }
 
 void telegramTask(void*) {
+  watchdog_register();
   tls.setCACert(TELEGRAM_ROOT_CA);
+  tls.setHandshakeTimeout(TG_HANDSHAKE_S);
   http.setReuse(true);
-  http.setTimeout(TG_HTTP_TIMEOUT_MS);
-  http.setConnectTimeout(5000);
+  http.setTimeout(TG_READ_MS);
+  http.setConnectTimeout(TG_CONNECT_MS);
 
   bool ready = false;                          // backlog dropped, commands registered
   bool onlineSent = false;
   for (;;) {
-    // TLS checks the certificate dates, so it needs Wi-Fi AND the NTP clock
-    if (!network_isConnected() || !network_timeSynced()) {
+    watchdog_feed();
+    // TLS checks the certificate dates, so it needs Wi-Fi AND the NTP clock.
+    // During a firmware upload Telegram pauses: the upload gets CPU and RAM.
+    if (!network_isConnected() || !network_timeSynced() || ota_inProgress()) {
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }

@@ -17,7 +17,8 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
 │   └── wiring.md
 ├── sketch.yaml                  (board settings: 16 MB flash, "8M with spiffs")
 ├── tools/
-│   └── upload_data.sh           (upload data/ to LittleFS from the terminal)
+│   ├── upload_data.sh           (upload data/ to LittleFS from the terminal)
+│   └── build_bin.sh             (build the .bin for OTA, optional test version)
 └── src/                         <- Arduino compiles everything in src/ automatically
     ├── config/
     │   ├── config.h             <- ALL pins, timings, task settings
@@ -40,10 +41,10 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
         ├── home_mode/           Feature 7 (HOME/AWAY, saved in Preferences)
         ├── access_log/          Feature 8 (access_log.csv in LittleFS, log task)
         ├── network/             Feature 8 (Wi-Fi, mDNS, NTP, web dashboard)
-        └── telegram/            Feature 8 (Telegram bot over HTTPS, alerts + commands)
+        ├── telegram/            Feature 8 (Telegram bot over HTTPS, alerts + commands)
+        ├── watchdog/            Feature 9 (task watchdog, reset reason)
+        └── ota/                 Feature 10 (firmware upload at /update, rollback)
 ```
-
-Folders added by later features: `watchdog/`, `ota/`.
 
 ### Rules
 - **Only `SmartAccessHub.ino` lives in the root.** It just includes modules and calls their `*_begin()` functions.
@@ -59,9 +60,19 @@ Folders added by later features: `watchdog/`, `ota/`.
    **Tools > Partition Scheme: 8M with spiffs (3MB APP/1.5MB SPIFFS)** (2 x 3.2 MB app slots for OTA,
    1.5 MB LittleFS; the sketch no longer fits the 4 MB default). Upload through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled** (GPIO 20, the native USB D+, drives the buzzer).
 4. Copy `src/config/secrets_example.h` to `src/config/secrets.h` and fill in Wi-Fi, the dashboard login
-   (`WEB_USER`, `WEB_PASSWORD`) and the Telegram bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, see docs/wiring.md). The build stops with a clear `#error` if something is missing.
+   (`WEB_USER`, `WEB_PASSWORD`), the firmware update password (`OTA_PASSWORD`) and the Telegram bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, see docs/wiring.md). The build stops with a clear `#error` if something is missing.
 5. Upload `data/` to LittleFS (below).
 6. Serial Monitor at **115200**. Dashboard: `http://smartaccess.local` (or the IP printed on Serial / shown on the OLED).
+
+## Firmware update over Wi-Fi (OTA)
+After the first USB flash, new firmware can be installed from the browser:
+1. Bump `FIRMWARE_VERSION` in `src/config/config.h`.
+2. `tools/build_bin.sh` -> `build/esp32.esp32.esp32s3/SmartAccessHub.ino.bin`
+   (Arduino IDE: **Sketch > Export Compiled Binary**). Use this file, not `*.merged.bin`.
+3. Dashboard -> **Firmware update (OTA)** -> choose the file, type `OTA_PASSWORD`, upload.
+The new firmware goes into the second app slot and is kept only after it runs 30 s;
+a failed upload or a crash at start leaves the old firmware running. Details in docs/wiring.md.
+OTA updates the program only: `data/` (users.json, dashboard) still goes over USB.
 
 ## Uploading data/ (users.json + web/) to LittleFS
 The sketch upload does **not** touch LittleFS. After changing `data/users.json` or anything in `data/web/`:
@@ -93,7 +104,7 @@ Block state and HOME/AWAY are in Preferences (NVS), so they survive a data uploa
 - [x] Feature 6: PIR master light
 - [x] Feature 7: HOME/AWAY mode
 - [x] Feature 8: Wi-Fi (mDNS, NTP clock, access log, web dashboard) + Telegram bot
-- [ ] Feature 9: Watchdog
-- [ ] Feature 10: OTA
+- [x] Feature 9: Task watchdog (10 s) + Telegram `/hang` demo
+- [x] Feature 10: OTA firmware update at `/update` (password, progress, rollback)
 - [ ] Feature 11: (optional) Bluetooth admin console
 - [ ] Feature 12: RGB LED status (moved to the end)

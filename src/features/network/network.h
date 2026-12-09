@@ -14,6 +14,7 @@
 //    POST /api/cmd       action=open|close|away|home|unblock|pir_on|pir_off
 //                        -> event bus
 //    GET  /log.csv       full access log download
+//    GET/POST /update    firmware upload page (ota module, Feature 10)
 // =============================================================
 #pragma once
 #include <Arduino.h>

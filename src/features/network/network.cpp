@@ -6,6 +6,8 @@
 #include "../light/light.h"
 #include "../access_log/access_log.h"
 #include "../auth/auth.h"
+#include "../ota/ota.h"
+#include "../watchdog/watchdog.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -95,6 +97,8 @@ void handleStatus() {
   doc["rssi"]   = WiFi.RSSI();
   doc["ip"]     = WiFi.localIP().toString();
   doc["uptime"] = millis() / 1000;
+  doc["fw"]     = FIRMWARE_VERSION;
+  doc["updating"] = ota_inProgress();
   sendJson(doc);
 }
 
@@ -154,6 +158,7 @@ void startServer() {
   server.on("/api/log",    HTTP_GET,  handleLog);
   server.on("/api/cmd",    HTTP_POST, handleCmd);
   server.on("/log.csv",    HTTP_GET,  handleCsv);
+  ota_addRoutes(server, requireAuth); // GET/POST /update (Feature 10)
   server.onNotFound(handleFile);     // everything else = a dashboard file
   server.begin();
   serverUp = true;
@@ -196,6 +201,7 @@ void checkClock() {
 }
 
 void networkTask(void*) {
+  watchdog_register();
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(NET_HOSTNAME);
   WiFi.setAutoReconnect(true);
@@ -223,6 +229,8 @@ void networkTask(void*) {
 
     if (serverUp) server.handleClient();
     if (ntpStarted) checkClock();
+    ota_poll();                            // keeps a new firmware once it has run 30 s
+    watchdog_feed();
     vTaskDelay(pdMS_TO_TICKS(WEB_POLL_MS));
   }
 }

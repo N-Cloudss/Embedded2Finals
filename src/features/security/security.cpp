@@ -11,6 +11,8 @@
 #include "../access_log/access_log.h"
 #include "../network/network.h"
 #include "../telegram/telegram.h"
+#include "../watchdog/watchdog.h"
+#include "../ota/ota.h"
 #include <time.h>
 #include <ctype.h>
 #include <string.h>
@@ -36,6 +38,12 @@ bool     awayMotionAlerted = false;      // "motion while AWAY" sent at least on
 uint32_t lastAwayMotionMs  = 0;          // when it was last sent (rate limit)
 int      shownMinute       = -1;         // idle clock: redraw when the minute changes
 uint8_t  clockTicks        = 0;
+// Firmware update (Feature 10): an overlay on top of the door state, so the
+// door can still close / the exit button still works while it runs
+volatile bool updating = false;
+uint8_t  otaPercent        = 0;
+const char* otaTitle       = "UPDATING";
+const char* otaLine        = "Do not power off";
 
 // Text for the next screen (Open / Message / Cooldown)
 char textTitle[16];
@@ -95,6 +103,15 @@ void refreshDisplay() {
   // Countdown only where it is shown: cooldown, and the last seconds before auto-close
   bool closeWarning = state == State::Open && ticksLeft <= DOOR_CLOSE_WARN_MS / TICK_PERIOD_MS;
   if (state == State::Cooldown || closeWarning) m.secondsLeft = secondsLeft();
+
+  if (updating) {                      // the update screen covers every state
+    m.screen   = Screen::Updating;
+    m.progress = otaPercent;
+    strlcpy(m.title, otaTitle, sizeof(m.title));
+    strlcpy(m.line1, otaLine, sizeof(m.line1));
+    display_show(m);
+    return;
+  }
 
   switch (state) {
     case State::Locked:      m.screen = Screen::Idle;     break;
@@ -319,6 +336,7 @@ void editPin(char key) {
 
 // ---------------- event handlers ----------------
 void handleKey(char key) {
+  if (updating) { Serial.println("[SEC] key ignored: firmware update running"); return; }
   Serial.printf("[SEC] key '%c'\n", key);
   feedback_play(Sound::KeyBeep);   // every press gets a click, even if ignored
 
@@ -360,6 +378,7 @@ void handleKey(char key) {
 }
 
 void handleCard(const char* uid) {
+  if (updating) { Serial.println("[SEC] card ignored: firmware update running"); return; }
   feedback_play(Sound::CardBeep);  // every tap gets a chirp, even if ignored
 
   switch (state) {
@@ -454,7 +473,10 @@ void handleRemoteCommand(int32_t data) {
 
   switch (cmd) {
     case RemoteCmd::Open:
-      if (blocked) {                     // only the master card at the door unblocks
+      if (updating) {
+        Serial.printf("[SEC] %s open refused: firmware update running\n", who);
+        reply("Refused: a firmware update is running.");
+      } else if (blocked) {                     // only the master card at the door unblocks
         Serial.printf("[SEC] %s open refused: system BLOCKED\n", who);
         accessLog_add(lm, who, "DENIED", "open refused: BLOCKED");
         reply("\xE2\x9B\x94 Refused: the system is BLOCKED. Unblock with the master card or the dashboard.");
@@ -521,6 +543,23 @@ void handleRemoteCommand(int32_t data) {
       reply(homeMode_isAway() ? "\xF0\x9F\x8F\xA0 Mode set to HOME." : "Already HOME.");
       homeMode_setHome(src == RemoteSource::Web ? ModeSource::Dashboard : ModeSource::Telegram);
       break;
+
+    // Watchdog demo (Feature 9): this task stops checking in on purpose.
+    // It keeps sleeping (a realistic deadlock), so only the watchdog can
+    // notice; after WDT_TIMEOUT_S the chip reboots. Blocked state and
+    // HOME/AWAY are in Preferences and come back unchanged.
+    case RemoteCmd::Hang:
+      if (src != RemoteSource::Telegram) break;
+      if (updating) { reply("Not now: a firmware update is running."); break; }
+      Serial.println("[SEC] !! WATCHDOG DEMO: security task hangs now");
+      accessLog_add(lm, who, "HANG", "watchdog demo");
+      reply("\xF0\x9F\x92\xA4 Security task stopped. The watchdog restarts the board in about 10 s.");
+      watchdog_noteHang("security");
+      setText("WDT DEMO", "Security task hung", "Reboot in ~10 s");
+      afterMessage = state;
+      state = State::Message;
+      refreshDisplay();
+      for (;;) vTaskDelay(pdMS_TO_TICKS(1000));   // never feeds the watchdog again
   }
 }
 
@@ -547,6 +586,47 @@ void updateIdleClock() {
 void handleDoorClosed() {
   if (state != State::Closing) return;     // stale report: the door was re-opened meanwhile
   enterState(blocked ? State::Blocked : State::Locked, 0);
+}
+
+// ---------------- firmware update (Feature 10) ----------------
+void handleOtaStarted() {
+  Serial.println("[SEC] firmware update started: keypad/RFID ignored");
+  updating   = true;
+  otaPercent = 0;
+  otaTitle   = "UPDATING";
+  otaLine    = "Do not power off";
+  clearPin();
+  if (state == State::Open) {
+    closeDoor(LogMethod::System, "closed for firmware update");
+  } else if (state == State::EnteringPin || state == State::ConfirmAway || state == State::Message) {
+    enterState(blocked ? State::Blocked : State::Locked, 0);
+  }
+  refreshDisplay();
+}
+
+void handleOtaProgress(uint8_t pct) {
+  if (!updating) return;
+  otaPercent = pct;
+  refreshDisplay();
+}
+
+void handleOtaFinished(bool ok) {
+  if (ok) {                            // reboot follows from the ota module
+    otaPercent = 100;
+    otaTitle   = "UPDATE OK";
+    otaLine    = "Rebooting...";
+    feedback_play(Sound::Success);
+    refreshDisplay();
+    return;
+  }
+  updating = false;
+  feedback_play(Sound::Fail);
+  char l1[22];
+  strlcpy(l1, ota_lastError(), sizeof(l1));
+  State base = (state == State::Open || state == State::Closing || state == State::Cooldown) ? state
+             : blocked ? State::Blocked : State::Locked;
+  if (base == State::Open || base == State::Closing) refreshDisplay();   // door screen stays
+  else showMessage("UPDATE FAILED", l1, "Old firmware kept", base, 4000);
 }
 
 void handleTick() {
@@ -593,7 +673,12 @@ void securityTask(void*) {
     state    = State::Blocked;
     Serial.println("[SEC] BLOCKED state restored from flash");
   }
-  if (!auth_usersFromFile()) {             // make a missing users.json impossible to overlook
+  watchdog_register();
+  if (watchdog_wasReset()) {               // Feature 9: show why the board restarted
+    const char* n = watchdog_resetNote();
+    showMessage("WATCHDOG RESET", "Restarted itself", n[0] ? "(demo /hang)" : "a task was stuck",
+                state, WDT_MSG_MS);
+  } else if (!auth_usersFromFile()) {      // make a missing users.json impossible to overlook
     showMessage("NO USERS FILE", "Demo users only", "Upload data/ folder", state, USERS_WARN_MS);
   } else {
     refreshDisplay();
@@ -601,7 +686,9 @@ void securityTask(void*) {
 
   Event e;
   for (;;) {
-    if (!eventBus_receive(e)) continue;
+    watchdog_feed();
+    // Ticks arrive every 100 ms; the limit only guarantees a check-in
+    if (!eventBus_receive(e, pdMS_TO_TICKS(WDT_WAIT_MS))) continue;
     switch (e.type) {
       case EventType::Key:          handleKey((char)e.data);   break;
       case EventType::Tick:         handleTick();              break;
@@ -613,6 +700,9 @@ void securityTask(void*) {
       case EventType::ModeChanged:  handleModeChanged(e.data != 0); break;
       case EventType::RemoteCommand:handleRemoteCommand(e.data);    break;
       case EventType::NetConnected: handleNetConnected((uint32_t)e.data); break;
+      case EventType::OtaStarted:   handleOtaStarted();             break;
+      case EventType::OtaProgress:  handleOtaProgress((uint8_t)e.data); break;
+      case EventType::OtaFinished:  handleOtaFinished(e.data != 0); break;
     }
   }
 }
@@ -623,7 +713,7 @@ SecurityStatus security_getStatus() {
   SecurityStatus s;
   State st = state;
   s.door      = st == State::Open ? "OPEN" : st == State::Closing ? "CLOSING" : "LOCKED";
-  s.security  = blocked ? "BLOCKED" : st == State::Cooldown ? "COOLDOWN" : "NORMAL";
+  s.security  = updating ? "UPDATING" : blocked ? "BLOCKED" : st == State::Cooldown ? "COOLDOWN" : "NORMAL";
   s.triesLeft = triesLeft();
   return s;
 }

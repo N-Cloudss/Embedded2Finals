@@ -12,7 +12,8 @@
 #define TELEGRAM_BOT_TOKEN "123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
 #define TELEGRAM_CHAT_ID   "123456789"
 
-#define OTA_PASSWORD       "change-me"
+// Second password, asked on the /update page before firmware is written (Feature 10)
+#define OTA_PASSWORD       "change-me-too"
 
 // Web dashboard login (HTTP basic auth)
 #define WEB_USER           "admin"

@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 
 const CLASS = {
   door:     { OPEN: "warn", CLOSING: "warn", LOCKED: "ok" },
-  security: { NORMAL: "ok", COOLDOWN: "warn", BLOCKED: "bad" },
+  security: { NORMAL: "ok", COOLDOWN: "warn", BLOCKED: "bad", UPDATING: "warn" },
   mode:     { HOME: "ok", AWAY: "warn" },
   light:    { ON: "warn", OFF: "", "PIR OFF": "bad" },
 };
@@ -39,7 +39,7 @@ async function refreshStatus() {
     $("unblockBtn").textContent = s.security === "BLOCKED" ? "Unblock (BLOCKED)" : "Reset failed attempts";
     $("clock").textContent = s.time ? s.time.slice(11, 16) : "--:--";
     $("meta").textContent =
-      `${s.time ? s.time + " WIB" : "Clock not synced"} · IP ${s.ip} · Wi-Fi ${s.rssi} dBm · up ${Math.floor(s.uptime / 60)} min` +
+      `Firmware v${s.fw} · ${s.time ? s.time + " WIB" : "Clock not synced"} · IP ${s.ip} · Wi-Fi ${s.rssi} dBm · up ${Math.floor(s.uptime / 60)} min` +
       (s.users === "littlefs" ? ` · ${s.userCount} users from LittleFS` : " · WARNING: demo users (users.json not uploaded)") +
       (s.security !== "BLOCKED" ? ` · ${s.triesLeft} tries left` : "");
   } catch (e) {

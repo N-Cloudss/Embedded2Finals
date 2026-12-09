@@ -1,6 +1,7 @@
 #include "rfid.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
+#include "../watchdog/watchdog.h"
 #include <SPI.h>
 #include <MFRC522.h>
 
@@ -21,7 +22,9 @@ void rfidTask(void*) {
   char     lastUid[UID_STR_LEN + 1] = "";
   uint32_t lastSeenMs = 0;
 
+  watchdog_register();
   for (;;) {
+    watchdog_feed();
     vTaskDelay(pdMS_TO_TICKS(RFID_POLL_MS));
     if (!reader.PICC_IsNewCardPresent() || !reader.PICC_ReadCardSerial()) continue;
 
