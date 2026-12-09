@@ -11,9 +11,13 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
 ├── README.md
 ├── .gitignore
 ├── data/                        <- files uploaded to LittleFS
-│   └── users.json               (users: card UID, name, role, PIN, guest hours)
+│   ├── users.json               (users: card UID, name, role, PIN, guest hours)
+│   └── web/                     (dashboard: index.html, style.css, app.js)
 ├── docs/
 │   └── wiring.md
+├── sketch.yaml                  (board settings: 16 MB flash, "8M with spiffs")
+├── tools/
+│   └── upload_data.sh           (upload data/ to LittleFS from the terminal)
 └── src/                         <- Arduino compiles everything in src/ automatically
     ├── config/
     │   ├── config.h             <- ALL pins, timings, task settings
@@ -32,10 +36,14 @@ SmartAccessHub/                  <- repo root = Arduino sketch folder
         ├── storage/             Feature 2/4 (LittleFS + Preferences)
         ├── latch/               Feature 3 (servo = door motor, door task)
         ├── door_button/         Feature 3 (inside button, interrupt + debounce)
-        └── light/               Feature 6 (PIR task + master light fade task)
+        ├── light/               Feature 6 (PIR task + master light fade task)
+        ├── home_mode/           Feature 7 (HOME/AWAY, saved in Preferences)
+        ├── access_log/          Feature 8 (access_log.csv in LittleFS, log task)
+        ├── network/             Feature 8 (Wi-Fi, mDNS, NTP, web dashboard)
+        └── telegram/            Feature 8 (Telegram bot over HTTPS, alerts + commands)
 ```
 
-Folders added by later features: `network/` (Wi-Fi, Telegram, dashboard, NTP), `watchdog/`, `ota/`.
+Folders added by later features: `watchdog/`, `ota/`.
 
 ### Rules
 - **Only `SmartAccessHub.ino` lives in the root.** It just includes modules and calls their `*_begin()` functions.
@@ -47,9 +55,34 @@ Folders added by later features: `network/` (Wi-Fi, Telegram, dashboard, NTP), `
 ## Build and flash
 1. Arduino IDE -> Boards Manager -> **esp32 by Espressif** (core 2.x or 3.x).
 2. Library Manager -> **Adafruit SSD1306** (installs Adafruit GFX too), **MFRC522** (by GithubCommunity), **ArduinoJson** (v7), **ESP32Servo** (v6).
-3. Open `SmartAccessHub.ino`, board **ESP32S3 Dev Module**, upload through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled** (GPIO 20, the native USB D+, drives the buzzer).
-4. Upload `data/` to LittleFS (see [docs/wiring.md](docs/wiring.md), Feature 2).
-5. Serial Monitor at **115200**.
+3. Open `SmartAccessHub.ino`, board **ESP32S3 Dev Module**, **Tools > Flash Size: 16MB (128Mb)**,
+   **Tools > Partition Scheme: 8M with spiffs (3MB APP/1.5MB SPIFFS)** (2 x 3.2 MB app slots for OTA,
+   1.5 MB LittleFS; the sketch no longer fits the 4 MB default). Upload through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled** (GPIO 20, the native USB D+, drives the buzzer).
+4. Copy `src/config/secrets_example.h` to `src/config/secrets.h` and fill in Wi-Fi, the dashboard login
+   (`WEB_USER`, `WEB_PASSWORD`) and the Telegram bot (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, see docs/wiring.md). The build stops with a clear `#error` if something is missing.
+5. Upload `data/` to LittleFS (below).
+6. Serial Monitor at **115200**. Dashboard: `http://smartaccess.local` (or the IP printed on Serial / shown on the OLED).
+
+## Uploading data/ (users.json + web/) to LittleFS
+The sketch upload does **not** touch LittleFS. After changing `data/users.json` or anything in `data/web/`:
+
+**Option A: terminal script (no plugin needed)**
+```
+tools/upload_data.sh               # this project: "8M with spiffs" (LittleFS at 0x670000)
+tools/upload_data.sh default       # only if a sketch was flashed with "Default 4MB with spiffs"
+```
+It builds a LittleFS image from `data/` with the core's `mklittlefs` and writes it with `esptool`
+at the offset of the `spiffs` partition. The scheme must match the one used for the sketch.
+
+**Option B: Arduino IDE plugin**
+1. Install the **arduino-littlefs-upload** plugin once (Arduino IDE 2: put the `.vsix` in `~/.arduinoIDE/plugins/`, restart).
+2. Close the Serial Monitor (it holds the port).
+3. Ctrl/Cmd+Shift+P -> **Upload LittleFS to Pico/ESP8266/ESP32**. The whole `data/` folder becomes one image.
+4. The board restarts and reads the new files.
+
+**Warning:** the image replaces the *entire* LittleFS, so `access_log.csv` on the board is erased.
+Download it first from the dashboard (**download CSV**, `/log.csv`) if you need it.
+Block state and HOME/AWAY are in Preferences (NVS), so they survive a data upload.
 
 ## Current status
 - [x] Feature 1: PIN unlock (keypad + OLED). Test steps in [docs/wiring.md](docs/wiring.md).
@@ -58,8 +91,8 @@ Folders added by later features: `network/` (Wi-Fi, Telegram, dashboard, NTP), `
 - [x] Feature 4: Staged lockout
 - [ ] Feature 5: Buzzer feedback (code done, hardware test pending)
 - [x] Feature 6: PIR master light
-- [ ] Feature 7: HOME/AWAY mode
-- [ ] Feature 8: Wi-Fi (Telegram, dashboard, NTP, log)
+- [x] Feature 7: HOME/AWAY mode
+- [x] Feature 8: Wi-Fi (mDNS, NTP clock, access log, web dashboard) + Telegram bot
 - [ ] Feature 9: Watchdog
 - [ ] Feature 10: OTA
 - [ ] Feature 11: (optional) Bluetooth admin console

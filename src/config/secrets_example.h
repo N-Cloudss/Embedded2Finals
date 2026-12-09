@@ -2,7 +2,7 @@
 //  secrets_example.h - template for your credentials
 //  Copy this file to secrets.h (same folder) and fill it in.
 //  secrets.h is in .gitignore, so it never goes to GitHub.
-//  Not needed until the Wi-Fi feature.
+//  Needed from Feature 8 (Wi-Fi).
 // =============================================================
 #pragma once
 
@@ -13,3 +13,7 @@
 #define TELEGRAM_CHAT_ID   "123456789"
 
 #define OTA_PASSWORD       "change-me"
+
+// Web dashboard login (HTTP basic auth)
+#define WEB_USER           "admin"
+#define WEB_PASSWORD       "change-me"

@@ -9,8 +9,18 @@
 //  Input:   LOCKED -> ENTERING_PIN -> OPEN | MESSAGE
 //  Lockout: 1st failure -> retry, 2nd -> COOLDOWN (10 s),
 //           3rd -> BLOCKED (saved in flash) until the master card.
-//  Later features add HOME/AWAY mode.
+//  Mode:    HOME <-> AWAY (home_mode module, Feature 7)
+//  Remote:  dashboard commands arrive as RemoteCommand events (Feature 8)
 // =============================================================
 #pragma once
+#include <Arduino.h>
 
-void security_begin();
+// Read-only snapshot for the dashboard (safe from any task)
+struct SecurityStatus {
+  const char* door;       // "LOCKED", "OPEN", "CLOSING"
+  const char* security;   // "NORMAL", "COOLDOWN", "BLOCKED"
+  uint8_t     triesLeft;  // before the system blocks
+};
+
+void           security_begin();
+SecurityStatus security_getStatus();

@@ -19,13 +19,27 @@ struct User {
 
 User    users[MAX_USERS];
 uint8_t userCount = 0;
+bool    fromFile  = false;
 
-// Same content as data/users.json: keeps the demo usable if the file
-// was never uploaded. Serial warns loudly when this is used.
+// Fallback when users.json was never uploaded. Deliberately DIFFERENT from
+// data/users.json (fake UIDs, PINs 1234/5678): if your real cards work, the
+// file was really read from LittleFS. Serial and OLED warn when this is used.
 const char DEFAULT_USERS[] = R"([
-  { "uid": "4BC48A77", "name": "Owner", "role": "master", "pin": "123456" },
-  { "uid": "796CADE6", "name": "Guest", "role": "guest",  "pin": "123456", "hours": "08:00-17:00" }
+  { "uid": "A1B2C3D4", "name": "Demo Owner", "role": "master", "pin": "1234" },
+  { "uid": "E5F6A7B8", "name": "Demo Guest", "role": "guest",  "pin": "5678", "hours": "08:00-17:00" }
 ])";
+
+// Two users with the same PIN: the first match wins, so the other can never use it
+void warnDuplicatePins() {
+  for (uint8_t i = 0; i < userCount; i++) {
+    for (uint8_t j = i + 1; j < userCount; j++) {
+      if (users[i].pin[0] && strcmp(users[i].pin, users[j].pin) == 0) {
+        Serial.printf("[AUTH] WARNING: %s and %s share a PIN; it always logs in as %s\n",
+                      users[i].name, users[j].name, users[i].name);
+      }
+    }
+  }
+}
 
 void copyUpper(char* dst, const char* src, size_t size) {
   size_t i = 0;
@@ -88,8 +102,8 @@ bool loadUsers(JsonDocument& doc) {
 bool inSchedule(const User& u) {
   if (u.role == Role::Master || u.startMin < 0) return true;
   struct tm now;
-  if (!getLocalTime(&now, 0)) {               // no NTP clock yet (Feature 8)
-    Serial.println("[AUTH] time unknown, guest schedule not checked");
+  if (!getLocalTime(&now, 0)) {               // NTP (network module) not synced yet
+    Serial.println("[AUTH] WARNING: clock not synced, guest schedule not checked (guest allowed)");
     return true;
   }
   int16_t m = now.tm_hour * 60 + now.tm_min;
@@ -113,7 +127,7 @@ AuthResult makeResult(const User& u) {
 
 bool auth_begin() {
   JsonDocument doc;
-  bool fromFile = false;
+  fromFile = false;
 
   File f = LittleFS.open(USERS_FILE, "r");
   if (f) {
@@ -125,12 +139,19 @@ bool auth_begin() {
     Serial.printf("[AUTH] %s not found (upload the data/ folder)\n", USERS_FILE);
   }
 
-  if (!fromFile) {
-    Serial.println("[AUTH] WARNING: using built-in default users");
+  if (fromFile) {
+    Serial.printf("[AUTH] users loaded from LittleFS: %u users (%s)\n", userCount, USERS_FILE);
+  } else {
+    Serial.println("[AUTH] !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+    Serial.println("[AUTH] !! WARNING: users.json NOT loaded from LittleFS        !!");
+    Serial.println("[AUTH] !! Using built-in DEMO users (PIN 1234 / 5678).        !!");
+    Serial.println("[AUTH] !! Your real cards will NOT work. Upload data/ folder. !!");
+    Serial.println("[AUTH] !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
     doc.clear();
     deserializeJson(doc, DEFAULT_USERS);
     loadUsers(doc);
   }
+  warnDuplicatePins();
 
   for (uint8_t i = 0; i < userCount; i++) {
     Serial.printf("[AUTH] user %-15s %-6s uid=%s\n", users[i].name,
@@ -138,6 +159,9 @@ bool auth_begin() {
   }
   return fromFile;
 }
+
+bool    auth_usersFromFile() { return fromFile; }
+uint8_t auth_userCount()     { return userCount; }
 
 AuthResult auth_checkPin(const char* pin) {
   for (uint8_t i = 0; i < userCount; i++) {

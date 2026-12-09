@@ -21,5 +21,7 @@ struct AuthResult {
 };
 
 bool       auth_begin();                       // false if users.json is missing/invalid (built-in defaults used)
+bool       auth_usersFromFile();               // true = users.json from LittleFS, false = built-in demo users
+uint8_t    auth_userCount();
 AuthResult auth_checkPin(const char* pin);
 AuthResult auth_checkCard(const char* uid);    // uid as hex, any letter case

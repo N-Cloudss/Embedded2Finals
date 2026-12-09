@@ -7,24 +7,35 @@
 #include "../feedback/feedback.h"
 #include "../storage/storage.h"
 #include "../light/light.h"
+#include "../home_mode/home_mode.h"
+#include "../access_log/access_log.h"
+#include "../network/network.h"
+#include "../telegram/telegram.h"
+#include <time.h>
 #include <ctype.h>
 #include <string.h>
 
 namespace {
 
 // Locked = door shut and locked (servo at 0 deg). Open/Closing follow the servo.
-enum class State : uint8_t { Locked, EnteringPin, Open, Closing, Message, Cooldown, Blocked };
+// ConfirmAway = 'A' pressed, waiting for the master card (Feature 7).
+enum class State : uint8_t { Locked, EnteringPin, ConfirmAway, Open, Closing, Message, Cooldown, Blocked };
 enum class Method : uint8_t { Pin, Card };
 
 constexpr const char* PREF_BLOCKED = "blocked";   // Preferences key: survives reboot
 
-State    state        = State::Locked;
+// state/blocked/failures are single bytes: the dashboard task may read them at any time
+volatile State state  = State::Locked;
 State    afterMessage = State::Locked;   // where a Message returns when it times out
-bool     blocked      = false;           // BLOCKED stays true under a Message overlay too
-uint8_t  failures     = 0;               // wrong PINs + unknown cards since the last success
+volatile bool    blocked  = false;      // BLOCKED stays true under a Message overlay too
+volatile uint8_t failures = 0;          // wrong PINs + unknown cards since the last success
 char     pinBuf[PIN_MAX_LEN + 1] = {0};
 uint8_t  pinLen       = 0;
 uint32_t ticksLeft    = 0;               // countdown for the current state (0 = none)
+bool     awayMotionAlerted = false;      // "motion while AWAY" sent at least once this AWAY period
+uint32_t lastAwayMotionMs  = 0;          // when it was last sent (rate limit)
+int      shownMinute       = -1;         // idle clock: redraw when the minute changes
+uint8_t  clockTicks        = 0;
 
 // Text for the next screen (Open / Message / Cooldown)
 char textTitle[16];
@@ -35,6 +46,7 @@ const char* stateName(State s) {
   switch (s) {
     case State::Locked:      return "LOCKED";
     case State::EnteringPin: return "ENTERING_PIN";
+    case State::ConfirmAway: return "CONFIRM_AWAY";
     case State::Open:        return "OPEN";
     case State::Closing:     return "CLOSING";
     case State::Message:     return "MESSAGE";
@@ -71,6 +83,15 @@ void refreshDisplay() {
   strlcpy(m.line2, textLine2, sizeof(m.line2));
   m.triesLeft   = triesLeft();
   m.lightOn     = light_isOn();
+  m.pirEnabled  = light_pirEnabled();
+  m.away        = homeMode_isAway();
+  m.wifi        = network_isConnected();
+  m.demoUsers   = !auth_usersFromFile();
+  struct tm t;
+  if (getLocalTime(&t, 0)) {
+    snprintf(m.clock, sizeof(m.clock), "%02d:%02d", t.tm_hour, t.tm_min);
+    shownMinute = t.tm_min;
+  }
   // Countdown only where it is shown: cooldown, and the last seconds before auto-close
   bool closeWarning = state == State::Open && ticksLeft <= DOOR_CLOSE_WARN_MS / TICK_PERIOD_MS;
   if (state == State::Cooldown || closeWarning) m.secondsLeft = secondsLeft();
@@ -78,6 +99,7 @@ void refreshDisplay() {
   switch (state) {
     case State::Locked:      m.screen = Screen::Idle;     break;
     case State::EnteringPin: m.screen = Screen::PinEntry; m.pinLength = pinLen; break;
+    case State::ConfirmAway: m.screen = Screen::ConfirmAway; break;
     case State::Open:        m.screen = Screen::Open;     break;
     case State::Closing:     m.screen = Screen::Closing;  break;
     case State::Message:     m.screen = Screen::Message;  break;
@@ -94,11 +116,14 @@ void enterState(State next, uint32_t durationMs) {
   refreshDisplay();
 }
 
-void showMessage(const char* title, const char* line1, const char* line2, State after) {
+void showMessage(const char* title, const char* line1, const char* line2, State after,
+                 uint32_t durationMs = MESSAGE_MS) {
   setText(title, line1, line2);
   afterMessage = after;
-  enterState(State::Message, MESSAGE_MS);
+  enterState(State::Message, durationMs);
 }
+
+LogMethod logMethod(Method how) { return how == Method::Card ? LogMethod::Card : LogMethod::Pin; }
 
 // ---------------- door (Feature 3) ----------------
 void openDoor(const char* who, const char* note) {
@@ -107,7 +132,8 @@ void openDoor(const char* who, const char* note) {
   enterState(State::Open, DOOR_AUTO_CLOSE_MS);   // stays open until button or auto-close
 }
 
-void closeDoor() {
+void closeDoor(LogMethod cause, const char* note) {
+  accessLog_add(cause, "-", "CLOSE", note);
   latch_lock();                            // LOCKED only once the servo reports DoorClosed
   enterState(State::Closing, 0);
 }
@@ -118,14 +144,21 @@ void setBlocked(bool on) {
   storage_saveFlag(PREF_BLOCKED, on);   // a reboot must not clear the block
 }
 
-void registerFailure(const char* reason, const char* detail) {
-  failures++;
+void registerFailure(Method how, const char* reason, const char* detail) {
+  failures = failures + 1;   // (volatile: no ++)
   Serial.printf("[SEC] failure %u/%u: %s %s\n", failures, FAILS_BEFORE_BLOCK, reason, detail);
+  char note[40];
+  snprintf(note, sizeof(note), "%s %s", reason, detail);
+  accessLog_add(logMethod(how), "-", "DENIED", note);
 
   if (failures >= FAILS_BEFORE_BLOCK) {
     setBlocked(true);
     feedback_play(Sound::Blocked);
-    Serial.println("[SEC] ALERT: system BLOCKED");   // Feature 8 sends this to Telegram
+    Serial.println("[SEC] ALERT: system BLOCKED");
+    accessLog_add(LogMethod::System, "-", "BLOCKED", "3 failures");
+    telegram_send("\xF0\x9F\x94\x92 System BLOCKED: 3 failed attempts.\n"
+                  "Keypad and guest cards are disabled. Unblock with the master card or the dashboard.",
+                  TgButtons::StatusOnly);
     enterState(State::Blocked, 0);                     // no time limit
   } else if (failures >= FAILS_BEFORE_COOLDOWN) {
     feedback_play(Sound::Fail);
@@ -147,9 +180,53 @@ void grantAccess(const AuthResult& user, Method how, bool wasBlocked) {
                 user.role == Role::Master ? "master" : "guest",
                 how == Method::Card ? "card" : "PIN");
 
+  // HOME/AWAY (Feature 7): master coming home ends AWAY, a guest does not
+  const char* note = "";
+  const char* logNote = wasBlocked ? "unblocked by master card" : "";
+  if (homeMode_isAway()) {
+    if (user.role == Role::Master) {
+      homeMode_setHome(ModeSource::MasterUnlock);
+      note = "Welcome home";
+    } else {
+      Serial.printf("[SEC] Guest entered while AWAY: %s\n", user.name);
+      logNote = "guest entered while AWAY";
+      char msg[80];
+      snprintf(msg, sizeof(msg), "\xF0\x9F\x9A\xAA Guest %s entered while AWAY (mode stays AWAY).", user.name);
+      telegram_send(msg, TgButtons::StatusOnly);
+      note = "Mode stays AWAY";
+    }
+  }
+
+  accessLog_add(logMethod(how), user.name, wasBlocked ? "UNBLOCKED" : "GRANTED", logNote);
+
   char greet[22];
   snprintf(greet, sizeof(greet), wasBlocked ? "Unblocked: %s" : "Welcome, %s", user.name);
-  openDoor(greet, "");
+  openDoor(greet, note);
+}
+
+// 'A' then a card: only the master CARD may switch the house to AWAY.
+// A PIN is not accepted (it can be watched or guessed; the card proves the
+// owner is physically there). An unknown card counts as a lockout failure.
+void handleAwayConfirm(const AuthResult& user, const char* uid) {
+  if (user.role == Role::None) {
+    char l1[22];
+    snprintf(l1, sizeof(l1), "UID %s", uid);
+    registerFailure(Method::Card, "UNKNOWN CARD", l1);
+    return;
+  }
+
+  if (user.role != Role::Master) {        // guest: refused, not a failure
+    feedback_play(Sound::Fail);
+    Serial.printf("[SEC] %s tried to set AWAY: master only\n", user.name);
+    accessLog_add(LogMethod::Card, user.name, "DENIED", "AWAY needs the master card");
+    showMessage("MASTER ONLY", "Guests cannot", "set AWAY mode", State::Locked);
+    return;
+  }
+
+  failures = 0;                           // a valid master credential is a success
+  feedback_play(Sound::Success);
+  homeMode_setAway(ModeSource::Keypad);
+  showMessage("AWAY MODE", "House is now AWAY", "Master unlock = HOME", State::Locked);
 }
 
 // One place decides for both PIN and card, so roles behave the same
@@ -158,10 +235,15 @@ void handleAccess(const AuthResult& user, Method how, const char* uid) {
     // Only reachable with a card: the keypad is ignored while BLOCKED
     if (user.role == Role::Master) {
       setBlocked(false);
-      Serial.println("[SEC] ALERT: system unblocked by master card");   // Feature 8: Telegram
+      Serial.println("[SEC] ALERT: system unblocked by master card");
+      char msg[80];
+      snprintf(msg, sizeof(msg), "\xF0\x9F\x94\x93 System unblocked by %s (master card).", user.name);
+      telegram_send(msg, TgButtons::None);
       grantAccess(user, how, true);
     } else {
       feedback_play(Sound::Fail);
+      accessLog_add(logMethod(how), user.role == Role::None ? "-" : user.name, "DENIED",
+                    user.role == Role::None ? "unknown card while BLOCKED" : "system BLOCKED");
       char l1[22];
       if (user.role == Role::None) snprintf(l1, sizeof(l1), "UID %s", uid);
       else                         strlcpy(l1, "System is blocked", sizeof(l1));
@@ -176,9 +258,9 @@ void handleAccess(const AuthResult& user, Method how, const char* uid) {
       char l1[22];
       snprintf(l1, sizeof(l1), "UID %s", uid);
       Serial.printf("[SEC] unknown card UID: %s (add it to users.json)\n", uid);
-      registerFailure("UNKNOWN CARD", l1);
+      registerFailure(how, "UNKNOWN CARD", l1);
     } else {
-      registerFailure("WRONG PIN", "");
+      registerFailure(how, "WRONG PIN", "");
     }
     return;
   }
@@ -188,6 +270,7 @@ void handleAccess(const AuthResult& user, Method how, const char* uid) {
     char l2[22];
     snprintf(l2, sizeof(l2), "Hours %s", user.hours);
     Serial.printf("[SEC] %s outside schedule (%s)\n", user.name, user.hours);
+    accessLog_add(logMethod(how), user.name, "DENIED", "outside schedule");
     showMessage("DENIED", "Outside schedule", l2, State::Locked);
     return;
   }
@@ -211,6 +294,29 @@ void startPinEntry(char firstDigit) {
   enterState(State::EnteringPin, PIN_ENTRY_MAX_MS);   // fixed limit, later keys don't reset it
 }
 
+void startAwayConfirm() {
+  clearPin();
+  Serial.println("[SEC] A pressed: waiting for the master card to set AWAY");
+  enterState(State::ConfirmAway, AWAY_CONFIRM_MS);    // fixed 10 s, keys don't extend it
+}
+
+// PIN entry keys: digits, '*' backspace/cancel, '#' submit
+void editPin(char key) {
+  if (isdigit((unsigned char)key)) {
+    if (pinLen < PIN_MAX_LEN) pinBuf[pinLen++] = key;
+    refreshDisplay();
+  } else if (key == '*') {                      // backspace, or cancel if empty
+    if (pinLen > 0) {
+      pinBuf[--pinLen] = '\0';
+      refreshDisplay();
+    } else {
+      enterState(State::Locked, 0);
+    }
+  } else if (key == '#') {
+    submitPin();
+  }
+}
+
 // ---------------- event handlers ----------------
 void handleKey(char key) {
   Serial.printf("[SEC] key '%c'\n", key);
@@ -218,7 +324,12 @@ void handleKey(char key) {
 
   switch (state) {
     case State::Locked:
-      if (isdigit((unsigned char)key)) startPinEntry(key);
+      if (isdigit((unsigned char)key)) {
+        startPinEntry(key);
+      } else if (key == KEY_AWAY) {
+        if (homeMode_isAway()) showMessage("ALREADY AWAY", "Master unlock", "switches to HOME", State::Locked);
+        else                   startAwayConfirm();
+      }
       break;
 
     case State::Message:
@@ -227,18 +338,13 @@ void handleKey(char key) {
       break;
 
     case State::EnteringPin:
-      if (isdigit((unsigned char)key)) {
-        if (pinLen < PIN_MAX_LEN) pinBuf[pinLen++] = key;
-        refreshDisplay();
-      } else if (key == '*') {                      // backspace, or cancel if empty
-        if (pinLen > 0) {
-          pinBuf[--pinLen] = '\0';
-          refreshDisplay();
-        } else {
-          enterState(State::Locked, 0);
-        }
-      } else if (key == '#') {
-        submitPin();
+      editPin(key);
+      break;
+
+    case State::ConfirmAway:          // card only: digits are ignored, '*' cancels
+      if (key == '*') {
+        Serial.println("[SEC] AWAY cancelled");
+        enterState(State::Locked, 0);
       }
       break;
 
@@ -265,6 +371,10 @@ void handleCard(const char* uid) {
       handleAccess(auth_checkCard(uid), Method::Card, uid);
       break;
 
+    case State::ConfirmAway:
+      handleAwayConfirm(auth_checkCard(uid), uid);
+      break;
+
     case State::Cooldown:
       Serial.println("[SEC] cooldown active, card ignored");
       break;
@@ -278,12 +388,13 @@ void handleDoorButton() {
   switch (state) {
     case State::Open:
       Serial.println("[SEC] button: close door");
-      closeDoor();
+      closeDoor(LogMethod::Button, "button");
       break;
 
     case State::Closing:
       // Someone is in the doorway: reverse, like an automatic gate
       Serial.println("[SEC] button while closing: re-open");
+      accessLog_add(LogMethod::Button, "-", "OPEN", "re-opened while closing");
       openDoor("Re-opened", "");
       break;
 
@@ -294,6 +405,7 @@ void handleDoorButton() {
       else         Serial.println("[SEC] button: exit from inside");
       clearPin();
       feedback_play(Sound::KeyBeep);
+      accessLog_add(LogMethod::Button, "-", "OPEN", blocked ? "exit while BLOCKED" : "exit from inside");
       openDoor("Exit (button)", blocked ? "System still BLOCKED" : "");
       break;
   }
@@ -302,16 +414,134 @@ void handleDoorButton() {
 // ---------------- master light (Feature 6) ----------------
 // Independent of door and lockout: motion is forwarded in every state.
 void handleMotion(bool active) {
+  if (!light_pirEnabled()) return;       // PIR switched off on the dashboard: no light, no alerts
   light_onMotion(active);
-  if (active) {
-    Serial.println("[SEC] motion detected");
-    // TODO (Feature 7 HOME/AWAY + Feature 8 Wi-Fi): if mode == AWAY and the
-    //   last alert was more than 60 s ago -> Telegram "Motion detected".
+  if (!active) return;
+  Serial.println("[SEC] motion detected");
+
+  // Nobody should be home: report it, but at most once per minute so a
+  // person walking around does not flood the alerts
+  if (homeMode_isAway()) {
+    uint32_t now = millis();
+    if (!awayMotionAlerted || now - lastAwayMotionMs >= AWAY_MOTION_ALERT_MS) {
+      awayMotionAlerted = true;
+      lastAwayMotionMs  = now;
+      Serial.println("[SEC] ALERT: Motion detected while AWAY");
+      accessLog_add(LogMethod::System, "PIR", "MOTION", "motion while AWAY");
+      telegram_send("\xF0\x9F\x9A\xB6 Motion detected at home while AWAY!", TgButtons::MotionAlert);
+    }
   }
 }
 
 void handleLightChanged() {
   if (state == State::Locked) refreshDisplay();   // only the idle screen shows the bulb
+}
+
+// The mode may change from another task (Feature 8: Telegram, dashboard)
+void handleModeChanged(bool away) {
+  if (away) awayMotionAlerted = false;   // a new AWAY period: the first motion alerts at once
+  if (state == State::Locked) refreshDisplay();   // the idle screen shows HOME/AWAY
+}
+
+// Dashboard (later Telegram): same rules as the physical inputs
+void handleRemoteCommand(int32_t data) {
+  RemoteCmd    cmd = remoteCmd_cmd(data);
+  RemoteSource src = remoteCmd_source(data);
+  LogMethod    lm  = src == RemoteSource::Web ? LogMethod::Web : LogMethod::Telegram;
+  const char*  who = src == RemoteSource::Web ? "Dashboard" : "Telegram";
+  // Telegram gets the real outcome back (the dashboard sees it in the status poll)
+  auto reply = [src](const char* text) { if (src == RemoteSource::Telegram) telegram_send(text, TgButtons::StatusOnly); };
+
+  switch (cmd) {
+    case RemoteCmd::Open:
+      if (blocked) {                     // only the master card at the door unblocks
+        Serial.printf("[SEC] %s open refused: system BLOCKED\n", who);
+        accessLog_add(lm, who, "DENIED", "open refused: BLOCKED");
+        reply("\xE2\x9B\x94 Refused: the system is BLOCKED. Unblock with the master card or the dashboard.");
+      } else if (state == State::Open || state == State::Closing) {
+        Serial.printf("[SEC] %s open ignored: door already open/moving\n", who);
+        reply("The door is already open.");
+      } else {
+        // A remote open does not switch AWAY -> HOME: nobody is known to be home
+        clearPin();
+        feedback_play(Sound::Success);
+        accessLog_add(lm, who, "OPEN", "remote open");
+        openDoor(src == RemoteSource::Web ? "Opened from web" : "Opened by Telegram", "");
+        reply("\xF0\x9F\x9A\xAA Door opening. It closes by itself after 60 s.");
+      }
+      break;
+
+    case RemoteCmd::Close:
+      if (state == State::Open) {
+        closeDoor(lm, "remote close");
+        reply("Door closing.");
+      } else {
+        Serial.printf("[SEC] %s close ignored: door is not open\n", who);
+        reply("The door is not open.");
+      }
+      break;
+
+    case RemoteCmd::SetAway:
+      reply(homeMode_isAway() ? "Already AWAY." : "\xF0\x9F\x8F\xA0 Mode set to AWAY.");
+      homeMode_setAway(src == RemoteSource::Web ? ModeSource::Dashboard : ModeSource::Telegram);
+      break;
+
+    // The owner, logged in remotely, lifts the lockout. The door stays closed:
+    // unblocking only lets PIN/cards work again.
+    case RemoteCmd::Unblock:
+      if (!blocked && failures == 0) {
+        Serial.printf("[SEC] %s unblock ignored: not blocked\n", who);
+        break;
+      }
+      Serial.printf("[SEC] ALERT: lockout cleared by %s (%s)\n", who, blocked ? "was BLOCKED" : "failures reset");
+      accessLog_add(lm, who, "UNBLOCKED", blocked ? "remote unblock" : "failure count reset");
+      telegram_send(src == RemoteSource::Web ? "\xF0\x9F\x94\x93 System unblocked from the dashboard."
+                                             : "\xF0\x9F\x94\x93 System unblocked from Telegram.", TgButtons::None);
+      failures = 0;
+      if (blocked) setBlocked(false);
+      if (state == State::Blocked || state == State::Cooldown ||
+          (state == State::Message && afterMessage == State::Blocked)) {
+        feedback_play(Sound::Success);
+        showMessage("UNBLOCKED", src == RemoteSource::Web ? "by dashboard" : "by Telegram",
+                    "PIN / card work again", State::Locked);
+      }
+      // Open / Closing: the door closes normally and handleDoorClosed sees blocked == false
+      break;
+
+    case RemoteCmd::PirOn:
+    case RemoteCmd::PirOff: {
+      bool on = cmd == RemoteCmd::PirOn;
+      if (light_pirEnabled() == on) break;
+      light_setPirEnabled(on);
+      accessLog_add(lm, who, on ? "PIR ON" : "PIR OFF", on ? "motion light enabled" : "light disabled");
+      if (state == State::Locked) refreshDisplay();   // idle screen shows the PIR state
+      break;
+    }
+    case RemoteCmd::SetHome:
+      reply(homeMode_isAway() ? "\xF0\x9F\x8F\xA0 Mode set to HOME." : "Already HOME.");
+      homeMode_setHome(src == RemoteSource::Web ? ModeSource::Dashboard : ModeSource::Telegram);
+      break;
+  }
+}
+
+// Show the address once, only on the idle screen (never interrupts PIN entry / an open door)
+void handleNetConnected(uint32_t ip) {
+  if (state != State::Locked) return;
+  char l1[22];
+  snprintf(l1, sizeof(l1), "%u.%u.%u.%u", (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
+           (unsigned)((ip >> 16) & 0xFF), (unsigned)(ip >> 24));
+  char l2[22];
+  snprintf(l2, sizeof(l2), "%s.local", NET_HOSTNAME);
+  showMessage("ONLINE", l1, l2, State::Locked, WIFI_MSG_MS);
+}
+
+// Once per second: redraw the idle clock when the minute changes
+void updateIdleClock() {
+  if (++clockTicks < TICKS_PER_SECOND) return;
+  clockTicks = 0;
+  if (state != State::Locked) return;
+  struct tm t;
+  if (getLocalTime(&t, 0) && t.tm_min != shownMinute) refreshDisplay();
 }
 
 void handleDoorClosed() {
@@ -320,6 +550,7 @@ void handleDoorClosed() {
 }
 
 void handleTick() {
+  updateIdleClock();
   if (ticksLeft == 0) return;
   ticksLeft--;
 
@@ -330,10 +561,14 @@ void handleTick() {
         clearPin();                    // not a failed attempt: nothing was submitted
         enterState(State::Locked, 0);
         break;
+      case State::ConfirmAway:
+        Serial.println("[SEC] AWAY confirm timed out, mode unchanged");
+        enterState(State::Locked, 0);
+        break;
       case State::Open:
         Serial.printf("[SEC] door open %lu s: auto-close\n", (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
-        // TODO (Feature 8): Telegram "door was left open, closed automatically"
-        closeDoor();
+        telegram_send("\xF0\x9F\x9A\xAA The door was left open: closed automatically after 60 s.", TgButtons::None);
+        closeDoor(LogMethod::System, "auto-close after 60 s");
         break;
       case State::Message:
         enterState(afterMessage, 0);
@@ -358,7 +593,11 @@ void securityTask(void*) {
     state    = State::Blocked;
     Serial.println("[SEC] BLOCKED state restored from flash");
   }
-  refreshDisplay();
+  if (!auth_usersFromFile()) {             // make a missing users.json impossible to overlook
+    showMessage("NO USERS FILE", "Demo users only", "Upload data/ folder", state, USERS_WARN_MS);
+  } else {
+    refreshDisplay();
+  }
 
   Event e;
   for (;;) {
@@ -371,11 +610,23 @@ void securityTask(void*) {
       case EventType::DoorClosed:   handleDoorClosed();        break;
       case EventType::Motion:       handleMotion(e.data != 0); break;
       case EventType::LightChanged: handleLightChanged();      break;
+      case EventType::ModeChanged:  handleModeChanged(e.data != 0); break;
+      case EventType::RemoteCommand:handleRemoteCommand(e.data);    break;
+      case EventType::NetConnected: handleNetConnected((uint32_t)e.data); break;
     }
   }
 }
 
 }  // namespace
+
+SecurityStatus security_getStatus() {
+  SecurityStatus s;
+  State st = state;
+  s.door      = st == State::Open ? "OPEN" : st == State::Closing ? "CLOSING" : "LOCKED";
+  s.security  = blocked ? "BLOCKED" : st == State::Cooldown ? "COOLDOWN" : "NORMAL";
+  s.triesLeft = triesLeft();
+  return s;
+}
 
 void security_begin() {
   xTaskCreatePinnedToCore(securityTask, "security", TASK_STACK_SECURITY, nullptr,

@@ -1,6 +1,7 @@
 #include "light.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
+#include "../storage/storage.h"
 #include <esp_arduino_version.h>
 
 namespace {
@@ -10,8 +11,14 @@ constexpr uint32_t DUTY_MAX  = (1u << LIGHT_LEDC_RES_BITS) - 1;
 constexpr uint32_t STEP_IN   = LEVEL_MAX * LIGHT_FADE_STEP_MS / LIGHT_FADE_IN_MS;
 constexpr uint32_t STEP_OUT  = LEVEL_MAX * LIGHT_FADE_STEP_MS / LIGHT_FADE_OUT_MS;
 
+// Messages to the light task
+enum class LightMsg : uint8_t { MotionStop, MotionStart, ForceOff };
+constexpr const char* PREF_PIR_OFF = "pir_off";   // Preferences key
+
 QueueHandle_t lightQueue = nullptr;
 volatile bool lightOn    = false;
+volatile bool pirEnabled = true;
+volatile bool pirRearm   = false;   // PIR switched back on: re-read OUT as a fresh start
 
 // ---- LEDC wrappers: the API changed between core 2.x and 3.x ----
 bool ledAttach() {
@@ -56,10 +63,13 @@ void lightTask(void*) {
       wait = remaining > 0 ? pdMS_TO_TICKS(remaining) : 0;
     }
 
-    bool msg;
+    LightMsg msg;
     if (xQueueReceive(lightQueue, &msg, wait) == pdTRUE) {
-      motion = msg;
-      if (motion) {
+      motion = msg == LightMsg::MotionStart;
+      if (msg == LightMsg::ForceOff) {
+        if (lightOn) Serial.println("[LIGHT] PIR switched off, fading out");
+        target = 0;                               // fade out now, no 30 s wait
+      } else if (motion) {
         target = LEVEL_MAX;                       // also cancels a fade-out in progress
         if (!lightOn) {
           lightOn = true;
@@ -95,6 +105,12 @@ void pirTask(void*) {
 
   bool last = false;   // treat "already HIGH after warm-up" as a new motion
   for (;;) {
+    if (!pirEnabled) {                 // switched off from the dashboard: report nothing
+      last = false;
+      vTaskDelay(pdMS_TO_TICKS(PIR_POLL_MS));
+      continue;
+    }
+    if (pirRearm) { pirRearm = false; last = false; }
     bool now = digitalRead(PIN_PIR) == HIGH;
     if (now != last) {
       last = now;
@@ -108,7 +124,9 @@ void pirTask(void*) {
 }  // namespace
 
 void light_begin() {
-  lightQueue = xQueueCreate(LIGHT_QUEUE_LENGTH, sizeof(bool));
+  lightQueue = xQueueCreate(LIGHT_QUEUE_LENGTH, sizeof(LightMsg));
+  pirEnabled = !storage_loadFlag(PREF_PIR_OFF, false);
+  if (!pirEnabled) Serial.println("[PIR] disabled (saved setting), light stays off");
   pinMode(PIN_PIR, INPUT);   // HC-SR501 drives OUT actively, no pull resistor needed
 
   if (!ledAttach()) {
@@ -123,8 +141,26 @@ void light_begin() {
 }
 
 void light_onMotion(bool active) {
-  if (!lightQueue) return;
-  xQueueSend(lightQueue, &active, 0);
+  if (!lightQueue || !pirEnabled) return;     // late events after switching off are dropped
+  LightMsg m = active ? LightMsg::MotionStart : LightMsg::MotionStop;
+  xQueueSend(lightQueue, &m, 0);
+}
+
+void light_setPirEnabled(bool on) {
+  if (pirEnabled == on) return;
+  pirEnabled = on;
+  storage_saveFlag(PREF_PIR_OFF, !on);
+  Serial.printf("[PIR] %s\n", on ? "enabled" : "disabled, light off");
+  if (on) {
+    pirRearm = true;                           // someone already there counts as motion
+  } else if (lightQueue) {
+    LightMsg m = LightMsg::ForceOff;
+    xQueueSend(lightQueue, &m, pdMS_TO_TICKS(20));
+  }
+}
+
+bool light_pirEnabled() {
+  return pirEnabled;
 }
 
 bool light_isOn() {

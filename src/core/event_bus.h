@@ -15,8 +15,19 @@ enum class EventType : uint8_t {
   DoorClosed,  // servo reached the closed angle: door is shut and locked
   Motion,      // data = 1 motion started (PIR OUT high), 0 = motion stopped
   LightChanged,// master light switched on or finished fading off
-  // Later features add: WebCommand ...
+  ModeChanged, // HOME/AWAY changed (data = 1 AWAY, 0 HOME), from any task
+  RemoteCommand,// dashboard (later Telegram) button, data = remoteCmd_pack(cmd, source)
+  NetConnected,// Wi-Fi up, data = IPv4 address (network task)
+  // Later features add: Telegram commands reuse RemoteCommand
 };
+
+// Remote commands (Feature 8): the dashboard and later Telegram only ASK;
+// the security task decides, exactly like for a key press or a card.
+enum class RemoteCmd    : uint8_t { Open, Close, SetAway, SetHome, Unblock, PirOn, PirOff };
+enum class RemoteSource : uint8_t { Web, Telegram };
+inline int32_t      remoteCmd_pack(RemoteCmd c, RemoteSource s) { return (int32_t)c | ((int32_t)s << 8); }
+inline RemoteCmd    remoteCmd_cmd(int32_t data)    { return (RemoteCmd)(data & 0xFF); }
+inline RemoteSource remoteCmd_source(int32_t data) { return (RemoteSource)((data >> 8) & 0xFF); }
 
 struct Event {
   EventType type;

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Access Hub</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Smart Access Hub</h1>
+    <span id="clock">--:--</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Status</h2>
+      <div class="grid">
+        <div class="tile"><span class="label">Door</span><span id="door" class="value">-</span></div>
+        <div class="tile"><span class="label">Mode</span><span id="mode" class="value">-</span></div>
+        <div class="tile"><span class="label">Security</span><span id="security" class="value">-</span></div>
+        <div class="tile"><span class="label">Master light</span><span id="light" class="value">-</span><span id="pir" class="label"></span></div>
+      </div>
+      <p id="meta" class="meta">Connecting...</p>
+    </section>
+
+    <section class="card">
+      <h2>Control</h2>
+      <div class="buttons">
+        <button data-action="open">Open door</button>
+        <button data-action="close">Close door</button>
+        <button data-action="away">Set AWAY</button>
+        <button data-action="home">Set HOME</button>
+        <button id="pirBtn" data-action="pir_off">Turn PIR off</button>
+        <button id="unblockBtn" data-action="unblock" class="danger" disabled>Unblock</button>
+      </div>
+      <p id="cmdResult" class="meta"></p>
+    </section>
+
+    <section class="card">
+      <h2>Recent activity <a href="/log.csv" class="small">download CSV</a></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Name</th><th>Method</th><th>Result</th><th>Note</th></tr></thead>
+          <tbody id="log"><tr><td colspan="5">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -93,17 +93,52 @@ constexpr uint8_t  PIN_MAX_LEN  = 6;
 
 // ---------- Staged lockout (Feature 4) ----------
 constexpr uint8_t  FAILS_BEFORE_COOLDOWN = 2;      // 2nd failure -> cooldown
-constexpr uint8_t  FAILS_BEFORE_BLOCK    = 3;      // 3rd failure -> BLOCKED until master card
+constexpr uint8_t  FAILS_BEFORE_BLOCK    = 3;      // 3rd failure -> BLOCKED until master card or dashboard Unblock
 constexpr uint32_t COOLDOWN_MS           = 10000;
+
+// ---------- HOME / AWAY mode (Feature 7) ----------
+constexpr char     KEY_AWAY              = 'A';    // A, then master card/PIN -> AWAY
+constexpr uint32_t AWAY_CONFIRM_MS       = 10000;  // time to confirm after A (keys don't extend it)
+constexpr uint32_t AWAY_MOTION_ALERT_MS  = 60000;  // at most one "motion while AWAY" alert per minute
+
+// ---------- Wi-Fi, NTP, dashboard (Feature 8) ----------
+constexpr const char* NET_HOSTNAME     = "smartaccess";   // http://smartaccess.local
+constexpr uint32_t WIFI_RETRY_MS       = 10000;  // reconnect attempt interval while offline
+constexpr uint32_t WIFI_MSG_MS         = 3000;   // "WIFI CONNECTED" + IP on the OLED
+constexpr const char* NTP_TZ           = "WIB-7";        // POSIX TZ: WIB = UTC+7, no DST
+constexpr const char* NTP_SERVER_1     = "pool.ntp.org";
+constexpr const char* NTP_SERVER_2     = "time.google.com";
+constexpr uint16_t WEB_PORT            = 80;
+constexpr const char* WEB_ROOT         = "/web";         // dashboard files in LittleFS (data/web/)
+constexpr uint32_t WEB_POLL_MS         = 5;      // network task loop period (handleClient)
+
+// ---------- Telegram bot (Feature 8B) ----------
+constexpr const char* TG_HOST          = "api.telegram.org";
+constexpr uint8_t  TG_POLL_TIMEOUT_S   = 2;      // getUpdates long-poll: alerts wait at most ~2 s
+constexpr uint16_t TG_HTTP_TIMEOUT_MS  = 8000;   // must be longer than the long-poll
+constexpr uint32_t TG_ERROR_RETRY_MS   = 5000;   // pause after a failed request
+constexpr uint8_t  TG_OUT_QUEUE_LENGTH = 10;     // queued alerts while offline; oldest dropped when full
+constexpr size_t   TG_TEXT_LEN         = 320;    // one queued message
+constexpr uint8_t  TG_LOG_ENTRIES      = 10;     // /log shows the newest 10
+constexpr uint32_t TG_BUTTON_MAX_AGE_S = 120;    // "Yes, open" older than this is refused
+
+// ---------- Access log (Feature 8) ----------
+constexpr const char* LOG_FILE         = "/access_log.csv";
+constexpr const char* LOG_OLD_FILE     = "/access_log.old.csv";  // previous file after rotation
+constexpr size_t   LOG_MAX_BYTES       = 50 * 1024;  // rotate at 50 KB (at most ~100 KB in total)
+constexpr uint8_t  LOG_RECENT          = 20;     // newest entries kept in RAM for the dashboard
+constexpr uint8_t  LOG_QUEUE_LENGTH    = 16;
 
 // ---------- Timing (periodic timer interrupt) ----------
 constexpr uint32_t TICK_PERIOD_MS     = 100;   // hardware timer fires every 100 ms
 constexpr uint32_t TICKS_PER_SECOND   = 1000 / TICK_PERIOD_MS;
 constexpr uint32_t PIN_ENTRY_MAX_MS   = 60000;  // PIN entry closes 60 s after the FIRST digit (keys don't extend it)
 constexpr uint32_t MESSAGE_MS         = 2000;  // denial / notice messages stay 2 s
+constexpr uint32_t USERS_WARN_MS      = 5000;  // "NO USERS FILE" at boot when users.json is missing
 
 // ---------- FreeRTOS ----------
 constexpr int      APP_CORE            = 1;
+constexpr int      NET_CORE            = 0;   // network task runs beside the Wi-Fi stack, away from APP_CORE
 constexpr uint8_t  EVENT_QUEUE_LENGTH  = 16;
 
 constexpr uint32_t TASK_STACK_SECURITY = 6144;   // Preferences (NVS) writes + printf need room
@@ -115,6 +150,9 @@ constexpr uint32_t TASK_STACK_DOOR     = 3072;
 constexpr uint32_t TASK_STACK_BUTTON   = 2048;
 constexpr uint32_t TASK_STACK_LIGHT    = 2048;
 constexpr uint32_t TASK_STACK_PIR      = 2048;
+constexpr uint32_t TASK_STACK_NETWORK  = 8192;   // WebServer + ArduinoJson + LittleFS file serving
+constexpr uint32_t TASK_STACK_LOG      = 4096;   // LittleFS writes
+constexpr uint32_t TASK_STACK_TELEGRAM = 12288;  // TLS handshake + JSON
 
 constexpr UBaseType_t TASK_PRIO_SECURITY = 3;
 constexpr UBaseType_t TASK_PRIO_KEYPAD   = 3;
@@ -125,3 +163,6 @@ constexpr UBaseType_t TASK_PRIO_LIGHT    = 2;
 constexpr UBaseType_t TASK_PRIO_PIR      = 2;
 constexpr UBaseType_t TASK_PRIO_DISPLAY  = 1;
 constexpr UBaseType_t TASK_PRIO_FEEDBACK = 2;   // below security: sound must never delay decisions
+constexpr UBaseType_t TASK_PRIO_NETWORK  = 1;   // lowest: a slow browser never delays the door
+constexpr UBaseType_t TASK_PRIO_LOG      = 1;
+constexpr UBaseType_t TASK_PRIO_TELEGRAM = 1;   // lowest, on NET_CORE: never delays the door

@@ -1,6 +1,6 @@
 # Wiring and test steps
 
-Board: **ESP32-S3 DevKit** (Arduino board "ESP32S3 Dev Module").
+Board: **ESP32-S3 DevKit** (Arduino board "ESP32S3 Dev Module", Flash Size 16MB, Partition Scheme "8M with spiffs").
 
 ## Full pin map
 
@@ -63,10 +63,13 @@ through the **UART (CH343) USB port** with **USB CDC On Boot: Disabled**.
 | IRQ | not connected (the reader is polled) |
 
 ### Upload users.json (once, and after every change to data/)
-- Arduino IDE 2: install the "arduino-littlefs-upload" plugin, close the Serial Monitor,
-  then Ctrl/Cmd+Shift+P -> **Upload LittleFS to Pico/ESP8266/ESP32**.
-- Without the file, Serial prints `WARNING: using built-in default users` and the same
-  two example users from `data/users.json` are used.
+- Terminal: close the Serial Monitor, run `tools/upload_data.sh` (see README; default scheme `default_8MB`).
+  Or the Arduino IDE 2 "arduino-littlefs-upload" plugin: Ctrl/Cmd+Shift+P -> **Upload LittleFS to Pico/ESP8266/ESP32**.
+- Check on Serial at boot: `[AUTH] users loaded from LittleFS: 2 users (/users.json)`.
+- Without the file the system still runs with built-in **demo** users (fake UIDs, PINs 1234 / 5678):
+  Serial prints a `!! WARNING: users.json NOT loaded` banner, the OLED shows **NO USERS FILE** for 5 s
+  and the idle screen reads `! DEMO USERS: no file`. Your real cards do not work in that mode.
+- Boot also lists the partition table (`[STORAGE] spiffs 0x290000 ...`): LittleFS lives in `spiffs`.
 
 ### Enrol your own cards
 1. Tap a new card: OLED shows **UNKNOWN CARD** + `UID xxxxxxxx`, Serial prints
@@ -169,6 +172,129 @@ Failures = wrong PIN or unknown card. Any successful access resets the count.
 6. Works the same while the door is OPEN and while the system is BLOCKED.
 7. Play a buzzer tone (press a key) while the LED is half-faded: brightness must not jump.
 8. LED never turns on: check its polarity; it is always on: check the time pot / jumper.
+
+## Feature 7: HOME / AWAY mode
+
+No new wiring: uses the keypad (`A`), the RC522, the PIR and the OLED.
+
+- HOME = someone is home, AWAY = master and guest both left. Saved in Preferences (`away`).
+- Set AWAY: on the LOCKED screen press `A`, then within 10 s tap the **master card**.
+  Card only: a PIN is not accepted. Guest cards are refused; unknown cards count as lockout failures.
+- Back to HOME: the master opens the door (card or PIN, also the master card that unblocks).
+- A guest opening the door during AWAY does not change the mode.
+- Code for Feature 8: `homeMode_setAway(source)` / `homeMode_setHome(source)` in `src/features/home_mode/`.
+
+### Test
+1. Idle OLED bottom line: `HOME   A = set AWAY`.
+2. Press `A` -> "SET AWAY / Tap master card / (card only, no PIN)".
+   Tap the master card -> success tone, "AWAY MODE", Serial `[MODE] AWAY (by keypad + master)`.
+   Idle now shows an inverted **AWAY** box + `master = HOME`.
+3. Press `A` again while AWAY -> "ALREADY AWAY".
+4. Reboot (RST): Serial `[MODE] restored: AWAY`, OLED still AWAY.
+5. Master unlocks (card or PIN) -> door opens with "Welcome home", Serial `[MODE] HOME (by master unlock)`.
+   Close the door: idle shows HOME.
+6. Press `A`, then type digits / `#`: nothing happens (PIN not accepted); tap the master card -> AWAY.
+7. Guest card while AWAY -> door opens, OPEN screen "Mode stays AWAY",
+   Serial `Guest entered while AWAY: Guest`. After closing, idle still shows AWAY.
+8. Press `A`, tap the guest card -> "MASTER ONLY", mode unchanged, not a failure.
+9. Press `A`, tap an unknown card -> "UNKNOWN CARD / 2 tries left" (counts toward the lockout).
+10. Press `A` and wait 10 s -> back to LOCKED, Serial `AWAY confirm timed out`. Not a failure.
+11. Press `A`, then `*` -> back to LOCKED (cancelled).
+12. While AWAY, wave at the PIR: the light works as usual and Serial prints
+    `ALERT: Motion detected while AWAY` once; more motion within 60 s prints only `motion detected`.
+13. While AWAY, press the inside door button: the door opens (exit), the mode stays AWAY.
+
+## Feature 8A: Wi-Fi, NTP, access log, web dashboard
+
+No new wiring. Needs `src/config/secrets.h` with `WIFI_SSID`, `WIFI_PASSWORD`, `WEB_USER`,
+`WEB_PASSWORD`, and `data/web/` uploaded to LittleFS (README: "Uploading data/").
+Use a 2.4 GHz network: the ESP32-S3 has no 5 GHz radio.
+
+- The network task runs on core 0 at the lowest priority; the door system (core 1) never waits for it.
+- Clock: NTP in WIB (UTC+7). Guest hours are checked once the clock is synced; before that guests
+  are allowed and Serial warns `clock not synced`.
+- Log: `/access_log.csv` (`time,name,method,result,note`), rotated to `access_log.old.csv` at 50 KB.
+  Before NTP sync the time column reads `T+<seconds since boot>s`.
+- Dashboard commands go through the event bus; the security task decides
+  (Open is refused while BLOCKED, Close only works while the door is OPEN, a web Open does not set HOME).
+
+### Test
+1. Boot: Serial `[WIFI] connecting...`, then `[WIFI] connected, IP 192.168.x.x`,
+   `dashboard: http://smartaccess.local`. On the LOCKED screen the OLED shows **ONLINE** + IP for 3 s.
+2. A few seconds later: `[NTP] time synced: ... WIB`. Idle OLED bottom row: `HOME  WiFi  14:05`;
+   the clock follows the minute.
+3. Browser: `http://smartaccess.local` (or the IP) -> login prompt. Wrong password -> asked again;
+   `WEB_USER`/`WEB_PASSWORD` -> dashboard. (Some Android phones lack mDNS: use the IP.)
+4. Status tiles match the hardware: open the door with a card -> Door **OPEN** within 3 s; light ON/OFF follows the PIR.
+5. **Open door** button -> servo opens, OLED "Opened from web", log `web | OPEN | remote open`.
+   **Close door** -> CLOSING..., then LOCKED. Close while already LOCKED -> nothing happens.
+6. **Set AWAY** / **Set HOME** -> OLED idle mode changes, log `web | AWAY | dashboard`.
+   A web Open while AWAY leaves the mode on AWAY.
+7. Get BLOCKED (3 wrong PINs), then **Open door** on the web -> refused, log `DENIED open refused: BLOCKED`.
+   Unblock with the master card.
+8. Recent activity table shows the newest 20 entries (granted, denied, BLOCKED, UNBLOCKED, OPEN, CLOSE,
+   AWAY/HOME, MOTION while AWAY). **download CSV** gives the whole file.
+9. Guest hours: set the guest's `hours` in users.json to a window that excludes now, upload data,
+   tap the guest card -> "DENIED / Outside schedule", log `outside schedule`.
+10. Wi-Fi off (switch off the router / hotspot): Serial `connection lost, door keeps working offline`,
+    OLED shows `offline`. PIN, cards, button, PIR all still work, and the log keeps recording.
+    Wi-Fi back on: reconnects by itself within ~10 s, OLED `WiFi`, dashboard works again.
+11. Reboot: the dashboard's table still shows the last entries (reloaded from the file).
+12. Rotation (optional): temporarily set `LOG_MAX_BYTES` to 2048, generate entries, Serial
+    `rotated to /access_log.old.csv`.
+13. **Turn PIR off** -> light fades out at once, Master light tile **PIR OFF**, idle OLED shows a
+    crossed bulb + `PIR-`, waving does nothing (also no AWAY motion alert). Reboot: still off.
+    **Turn PIR on** -> waving lights it again (someone already in front counts as motion).
+14. Type 3 wrong PINs -> BLOCKED. Dashboard button **Unblock (BLOCKED)** -> confirm -> OLED
+    "UNBLOCKED / by dashboard", then LOCKED; the door stays closed; PIN and cards work again.
+    Log `web | UNBLOCKED | remote unblock`. After 1-2 wrong PINs the same button reads
+    **Reset failed attempts** and clears the count (also ends a cooldown).
+
+## Feature 8B: Telegram bot
+
+No new wiring. HTTPS to `api.telegram.org`, certificate checked against the Go Daddy Root G2
+(`src/features/telegram/telegram_cert.h`), so the ESP32 needs Wi-Fi **and** the NTP clock before the bot starts.
+
+### Bot setup (once)
+1. In Telegram open **@BotFather** -> `/newbot` -> choose a name and a username ending in `bot`.
+   BotFather replies with the **token** (`123456789:ABC...`) -> `TELEGRAM_BOT_TOKEN` in `secrets.h`.
+2. Open your new bot's chat and press **Start** (a bot can never write to you first).
+3. Chat ID: send any message to the bot, then open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and copy `"chat":{"id":123456789}`
+   (or ask **@userinfobot**) -> `TELEGRAM_CHAT_ID` in `secrets.h` (as a string, digits only).
+4. Rebuild and upload the sketch (secrets are compiled in). Never commit `secrets.h`.
+
+### Behaviour
+- Alerts: system online (boot), motion while AWAY (max 1/min, buttons [View status] [Set HOME]),
+  guest entered while AWAY, system BLOCKED, unblocked (master card / dashboard), door auto-closed.
+- Commands (typed or via the inline buttons): `/status`, `/log` (10 newest), `/open` (asks
+  "Open the door?" -> [Yes, open] [Cancel]; a confirmation older than 2 min is refused),
+  `/close`, `/away`, `/home`, `/menu`. They go through the event bus like the dashboard; the
+  security task decides and replies with the real result.
+- Only `TELEGRAM_CHAT_ID` is obeyed; other chats are ignored and logged (`telegram | DENIED | chat ... ignored`).
+- Up to 10 messages wait while Wi-Fi is down (oldest dropped when full) and are sent after
+  reconnecting, each stamped with the time of the event, e.g. `[22:31]`.
+- Commands sent while the board was off are discarded at boot (an old `/open` never runs later).
+
+### Test
+1. Boot: Serial `[NTP] time synced`, then `[TG] bot ready`; the phone gets **System online** with
+   status, dashboard address and the menu buttons. The `/` menu in the chat lists the commands.
+2. Tap **Status**: door, mode, security, light, time (matches the OLED).
+3. Tap **Open door** -> "Open the door?" -> **Yes, open**: servo opens, reply "Door opening",
+   log `telegram | CMD | open_yes` and `telegram | OPEN | remote open`. **Cancel** -> nothing happens.
+4. **Close door** -> "Door closing" -> LOCKED. Close again -> "The door is not open."
+5. **Set AWAY** -> "Mode set to AWAY", OLED idle shows AWAY. **Set HOME** -> back.
+6. While AWAY wave at the PIR -> "Motion detected at home while AWAY!" with [View status] [Set HOME];
+   more motion within 60 s -> no second message. Tap **Set HOME** -> mode HOME.
+7. While AWAY open with the guest card -> "Guest Guest entered while AWAY".
+8. 3 wrong PINs -> "System BLOCKED". Telegram **Open** -> "Refused: the system is BLOCKED".
+   Master card -> "System unblocked by Owner (master card)".
+9. Leave the door open 60 s -> "The door was left open: closed automatically after 60 s".
+10. `/log` -> the 10 newest entries.
+11. Message the bot from another Telegram account -> no reply; Serial `message from unknown chat ... ignored`,
+    log `DENIED`.
+12. Hotspot off, trigger an alert (e.g. auto-close), hotspot on -> the alert arrives after reconnecting,
+    with the original time in brackets.
 
 ## Feature 5: Buzzer
 

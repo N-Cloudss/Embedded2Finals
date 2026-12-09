@@ -39,14 +39,16 @@ void drawLockIcon(int16_t x, int16_t y, bool open) {
 }
 
 // Small bulb in the top-right corner: filled = master light on
-void drawLightStatus(bool on) {
+void drawLightStatus(bool on, bool pirEnabled) {
   const int16_t cx = 119, cy = 5;
   if (on) oled.fillCircle(cx, cy, 4, SSD1306_WHITE);
   else    oled.drawCircle(cx, cy, 4, SSD1306_WHITE);
   oled.fillRect(cx - 2, cy + 5, 5, 3, SSD1306_WHITE);   // screw base
+  if (!pirEnabled) oled.drawLine(cx - 6, cy + 7, cx + 6, cy - 5, SSD1306_WHITE);   // crossed out
   oled.setTextSize(1);
-  oled.setCursor(on ? 113 : 110, 14);
-  oled.print(on ? "ON" : "OFF");
+  const char* text = !pirEnabled ? "PIR-" : on ? "ON" : "OFF";
+  oled.setCursor(OLED_WIDTH - (int16_t)strlen(text) * 6 - 1, 14);
+  oled.print(text);
 }
 
 // ---------------- screens ----------------
@@ -57,14 +59,41 @@ void drawBoot() {
 }
 
 void drawIdle(const DisplayModel& m) {
-  drawLightStatus(m.lightOn);
+  drawLightStatus(m.lightOn, m.pirEnabled);
   drawLockIcon(6, 6, false);
   oled.setTextSize(2);
   oled.setCursor(32, 8);
   oled.print("LOCKED");
   oled.drawFastHLine(0, 30, OLED_WIDTH, SSD1306_WHITE);
-  drawCentered("Tap card or type PIN", 38, 1);
-  drawCentered("*=del  #=OK", 52, 1);
+  drawCentered(m.demoUsers ? "! DEMO USERS: no file" : "Tap card or type PIN", 33, 1);
+  drawCentered(m.away ? "master card = HOME" : "A = set AWAY", 43, 1);
+
+  // Bottom row: mode (AWAY inverted so it stands out) | Wi-Fi | clock
+  oled.setTextSize(1);
+  if (m.away) {
+    oled.fillRect(0, 52, 29, 12, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_BLACK);
+    oled.setCursor(3, 54);
+    oled.print("AWAY");
+    oled.setTextColor(SSD1306_WHITE);
+  } else {
+    oled.setCursor(3, 54);
+    oled.print("HOME");
+  }
+  drawCentered(m.wifi ? "WiFi" : "offline", 54, 1);
+  oled.setCursor(OLED_WIDTH - 5 * 6, 54);
+  oled.print(m.clock);
+}
+
+// '*' for typed digits, '_' for empty ones
+void drawPinSlots(uint8_t typed, int16_t y) {
+  oled.setTextSize(2);
+  const int16_t slotW = 18;
+  int16_t x = (OLED_WIDTH - PIN_MAX_LEN * slotW) / 2 + 3;
+  for (uint8_t i = 0; i < PIN_MAX_LEN; i++) {
+    oled.setCursor(x + i * slotW, y);
+    oled.print(i < typed ? '*' : '_');
+  }
 }
 
 void drawPinEntry(const DisplayModel& m) {
@@ -72,17 +101,17 @@ void drawPinEntry(const DisplayModel& m) {
   oled.setCursor(0, 0);
   oled.print("Enter PIN");
 
-  // PIN slots: '*' for typed digits, '_' for empty ones
-  oled.setTextSize(2);
-  const int16_t slotW = 18;
-  int16_t x = (OLED_WIDTH - PIN_MAX_LEN * slotW) / 2 + 3;
-  for (uint8_t i = 0; i < PIN_MAX_LEN; i++) {
-    oled.setCursor(x + i * slotW, 18);
-    oled.print(i < m.pinLength ? '*' : '_');
-  }
-
+  drawPinSlots(m.pinLength, 18);
   drawCentered("*=del  #=OK", 46, 1);
   drawCentered("* on empty = cancel", 56, 1);
+}
+
+void drawConfirmAway() {
+  drawCentered("SET AWAY", 4, 2);
+  oled.drawFastHLine(0, 24, OLED_WIDTH, SSD1306_WHITE);
+  drawCentered("Tap master card", 32, 1);
+  drawCentered("(card only, no PIN)", 42, 1);
+  drawCentered("* = cancel", 55, 1);
 }
 
 void drawOpen(const DisplayModel& m) {
@@ -139,6 +168,7 @@ void render(const DisplayModel& m) {
     case Screen::Boot:     drawBoot();        break;
     case Screen::Idle:     drawIdle(m);       break;
     case Screen::PinEntry: drawPinEntry(m);   break;
+    case Screen::ConfirmAway: drawConfirmAway();  break;
     case Screen::Open:     drawOpen(m);       break;
     case Screen::Closing:  drawClosing();     break;
     case Screen::Message:  drawMessage(m);    break;

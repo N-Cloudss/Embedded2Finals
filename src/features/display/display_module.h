@@ -12,6 +12,7 @@ enum class Screen : uint8_t {
   Boot,
   Idle,       // door closed + locked, waiting for a card or PIN
   PinEntry,   // typing PIN
+  ConfirmAway,// 'A' pressed: only the master card sets AWAY (Feature 7)
   Open,       // door open; line1 = who, line2 = note; secondsLeft > 0 = auto-close countdown
   Closing,    // servo sweeping shut
   Message,    // title + 2 lines, e.g. WRONG PIN / UNKNOWN CARD / Outside schedule
@@ -25,6 +26,11 @@ struct DisplayModel {
   uint8_t secondsLeft = 0;    // countdown shown on screen (0 = none)
   uint8_t triesLeft   = 0;    // before the system blocks
   bool    lightOn     = false;// master light state, shown on the idle screen
+  bool    pirEnabled  = true; // false = PIR switched off on the dashboard (crossed bulb)
+  bool    away        = false;// HOME/AWAY mode, shown on the idle screen
+  bool    wifi        = false;// Wi-Fi connected, shown on the idle screen
+  bool    demoUsers   = false;// users.json missing: built-in demo users in use
+  char    clock[6]    = "--:--"; // NTP time "HH:MM" (Feature 8)
   char    title[16]   = "";   // big line (falls back to small text if too wide)
   char    line1[22]   = "";   // 21 characters fit one OLED line at text size 1
   char    line2[22]   = "";
