@@ -1,3 +1,4 @@
+// auth - see auth.h
 #include "auth.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -21,9 +22,9 @@ User    users[MAX_USERS];
 uint8_t userCount = 0;
 bool    fromFile  = false;
 
-// Fallback when users.json was never uploaded. Deliberately DIFFERENT from
-// data/users.json (fake UIDs, PINs 1234/5678): if your real cards work, the
-// file was really read from LittleFS. Serial and OLED warn when this is used.
+// Fallback when users.json was never uploaded: clearly fake demo users, so
+// real cards only work when the file really comes from LittleFS.
+// Serial and the OLED warn when this is used. Never put real UIDs here.
 const char DEFAULT_USERS[] = R"([
   { "uid": "A1B2C3D4", "name": "Demo Owner", "role": "master", "pin": "1234" },
   { "uid": "E5F6A7B8", "name": "Demo Guest", "role": "guest",  "pin": "5678", "hours": "08:00-17:00" }
@@ -129,7 +130,7 @@ bool auth_begin() {
   JsonDocument doc;
   fromFile = false;
 
-  File f = LittleFS.open(USERS_FILE, "r");
+  File f = LittleFS.open(USERS_FILE, "r");   // [M5 NVS] users.json from LittleFS
   if (f) {
     DeserializationError err = deserializeJson(doc, f);
     f.close();

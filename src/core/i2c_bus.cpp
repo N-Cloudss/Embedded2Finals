@@ -1,11 +1,12 @@
+// i2c_bus - see i2c_bus.h
 #include "i2c_bus.h"
 #include "../config/config.h"
 
 static SemaphoreHandle_t s_mutex = nullptr;
 
 void i2cBus_begin() {
-  s_mutex = xSemaphoreCreateMutex();
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  s_mutex = xSemaphoreCreateMutex();   // [M3 Multitasking]
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);   // [M1 Interfacing] I2C
   Wire.setClock(I2C_FREQ_HZ);
 }
 

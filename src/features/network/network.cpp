@@ -1,3 +1,4 @@
+// network - see network.h
 #include "network.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -51,7 +52,7 @@ const char* contentType(const String& path) {
   return "text/plain";
 }
 
-// Static dashboard files from LittleFS /web (behind the same login)
+// [M4 Webserver] static dashboard files from LittleFS /web (behind the same login)
 void handleFile() {
   if (!requireAuth()) return;
   String uri = server.uri();
@@ -119,7 +120,8 @@ void handleLog() {
   sendJson(doc);
 }
 
-// The web only ASKS: the security task decides (e.g. Open is refused while BLOCKED)
+// [M7 Mobile control] the web only ASKS: the security task decides
+// (e.g. Open is refused while BLOCKED)
 void handleCmd() {
   if (!requireAuth()) return;
   String a = server.arg("action");
@@ -154,11 +156,12 @@ void handleCsv() {
 }
 
 void startServer() {
+  // [M4 Webserver] REST API for the dashboard
   server.on("/api/status", HTTP_GET,  handleStatus);
   server.on("/api/log",    HTTP_GET,  handleLog);
   server.on("/api/cmd",    HTTP_POST, handleCmd);
   server.on("/log.csv",    HTTP_GET,  handleCsv);
-  ota_addRoutes(server, requireAuth); // GET/POST /update (Feature 10)
+  ota_addRoutes(server, requireAuth); // GET/POST /update
   server.onNotFound(handleFile);     // everything else = a dashboard file
   server.begin();
   serverUp = true;
@@ -172,7 +175,7 @@ void onConnected() {
   Serial.printf("[WIFI] connected, IP %s, RSSI %d dBm\n", ip.toString().c_str(), WiFi.RSSI());
 
   if (!ntpStarted) {                       // SNTP keeps re-syncing by itself afterwards
-    configTzTime(NTP_TZ, NTP_SERVER_1, NTP_SERVER_2);
+    configTzTime(NTP_TZ, NTP_SERVER_1, NTP_SERVER_2);   // [M4 External API] NTP clock, WIB
     ntpStarted = true;
   }
   MDNS.end();                              // restart mDNS after every reconnect
@@ -201,14 +204,14 @@ void checkClock() {
 }
 
 void networkTask(void*) {
-  watchdog_register();
+  watchdog_register();   // [M2 Watchdog]
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(NET_HOSTNAME);
   WiFi.setAutoReconnect(true);
   // No modem sleep: with power save the ESP32 misses incoming packets (notably on
   // phone hotspots) and the dashboard looks unreachable. USB powered, so no cost.
   WiFi.setSleep(false);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);   // [M7 Wi-Fi] station mode, auto-reconnect
   Serial.printf("[WIFI] connecting to '%s'...\n", WIFI_SSID);
   uint32_t lastTry = millis();
 
@@ -229,7 +232,7 @@ void networkTask(void*) {
 
     if (serverUp) server.handleClient();
     if (ntpStarted) checkClock();
-    ota_poll();                            // keeps a new firmware once it has run 30 s
+    ota_poll();                            // keeps a new firmware once it has run OTA_CONFIRM_MS
     watchdog_feed();
     vTaskDelay(pdMS_TO_TICKS(WEB_POLL_MS));
   }
@@ -238,6 +241,7 @@ void networkTask(void*) {
 }  // namespace
 
 void network_begin() {
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(networkTask, "network", TASK_STACK_NETWORK, nullptr,
                           TASK_PRIO_NETWORK, nullptr, NET_CORE);
 }

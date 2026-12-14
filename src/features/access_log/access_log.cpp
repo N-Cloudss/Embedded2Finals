@@ -1,3 +1,4 @@
+// access_log - see access_log.h
 #include "access_log.h"
 #include "../../config/config.h"
 #include <LittleFS.h>
@@ -81,7 +82,7 @@ void logTask(void*) {
     int len = snprintf(line, sizeof(line), "%s,%s,%s,%s,%s\n", e.time, e.name, e.method, e.result, e.note);
     rotateIfFull(len);
     bool isNew = !LittleFS.exists(LOG_FILE);
-    File f = LittleFS.open(LOG_FILE, "a");
+    File f = LittleFS.open(LOG_FILE, "a");   // [M5 NVS] append to the CSV
     if (!f) { Serial.println("[LOG] cannot open log file"); continue; }
     if (isNew) f.println(CSV_HEADER);
     f.print(line);
@@ -92,9 +93,10 @@ void logTask(void*) {
 }  // namespace
 
 void accessLog_begin() {
-  ringMutex = xSemaphoreCreateMutex();
+  ringMutex = xSemaphoreCreateMutex();                           // [M3 Multitasking]
   queue     = xQueueCreate(LOG_QUEUE_LENGTH, sizeof(LogEntry));
   loadRecent();
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(logTask, "log", TASK_STACK_LOG, nullptr, TASK_PRIO_LOG, nullptr, APP_CORE);
 }
 

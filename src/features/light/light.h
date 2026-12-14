@@ -1,18 +1,12 @@
-// =============================================================
-//  light  -  master light (white LED, PWM) + PIR motion sensor
-//
-//  PIR task : polls HC-SR501 OUT every PIR_POLL_MS (ignored for
-//             PIR_WARMUP_MS after boot). Posts EventType::Motion
-//             only when the level changes (1 = start, 0 = stop),
-//             because OUT stays HIGH as long as motion continues.
-//  Light task: security calls light_onMotion(); the task fades the
-//             LED in, keeps it on while there is motion, and fades
-//             it out MASTER_LIGHT_ON_MS after the motion stopped.
-//             Posts EventType::LightChanged on ON / fully OFF.
-//  Works the same in every door / lockout state.
-//  The PIR can be switched off (dashboard): no motion is reported,
-//  the light fades out and stays off. Saved in Preferences.
-// =============================================================
+// =========================================================
+//  light - master light (white LED, PWM fade) switched by a PIR motion sensor
+//  Feature: 6 Master light (PIR)
+//  Module : M1 External interfacing (PIR), M6 PWM, M3 Multitasking, M5 NVS
+//  Flow   : pir task polls OUT (ignored during warm-up) -> Motion event on each edge
+//           -> security -> light_onMotion() -> light task fades in, keeps it on, fades out
+//           MASTER_LIGHT_ON_MS after the motion stopped. Works in every door/lockout state.
+//           The PIR can be switched off from the dashboard (saved in Preferences).
+// =========================================================
 #pragma once
 
 void light_begin();                    // after storage_begin (reads the saved PIR setting)

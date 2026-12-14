@@ -1,4 +1,4 @@
 [
-  { "uid": "4BC48A77", "name": "Owner", "role": "master", "pin": "123456" },
-  { "uid": "796CADE6", "name": "Guest", "role": "guest",  "pin": "123456", "hours": "08:00-17:00" }
+  { "uid": "A1B2C3D4", "name": "Owner", "role": "master", "pin": "123456" },
+  { "uid": "E5F6A7B8", "name": "Guest", "role": "guest",  "pin": "567890", "hours": "08:00-17:00" }
 ]

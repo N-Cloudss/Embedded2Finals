@@ -1,9 +1,9 @@
-// =============================================================
-//  tick_timer  -  PERIODIC INTERRUPT (hardware timer)
-//  Fires every TICK_PERIOD_MS and posts EventType::Tick.
-//  All countdowns (unlock time, later lockout cooldown and
-//  door auto-close) are counted from these ticks.
-// =============================================================
+// =========================================================
+//  tick_timer - hardware timer interrupt that posts a Tick event every 100 ms
+//  Feature: 1, 3, 4, 7 (PIN entry limit, auto-close, cooldown, AWAY prompt)
+//  Module : M1 External interfacing (interrupt), M3 Multitasking
+//  Flow   : timer ISR -> EventType::Tick -> security counts its countdowns
+// =========================================================
 #pragma once
 
 void tickTimer_begin();

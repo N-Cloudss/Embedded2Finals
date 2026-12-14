@@ -1,20 +1,12 @@
-// =============================================================
-//  telegram  -  Telegram bot over HTTPS (Feature 8B)
-//
-//  One task on core 0 (lowest priority) does all network I/O:
-//    1. send queued messages (alerts from any task),
-//    2. getUpdates long-poll (TG_POLL_TIMEOUT_S) for commands,
-//  over one reused TLS connection, certificate checked against
-//  the Go Daddy G2 root (telegram_cert.h).
-//
-//  telegram_send() never blocks: it timestamps the text and puts
-//  it in a queue (TG_OUT_QUEUE_LENGTH). While Wi-Fi is down the
-//  messages wait; when the queue is full the oldest is dropped.
-//
-//  Only TELEGRAM_CHAT_ID may give commands. Commands that change
-//  something (open/close/away/home) become RemoteCommand events,
-//  exactly like dashboard buttons: security decides and replies.
-// =============================================================
+// =========================================================
+//  telegram - Telegram bot over HTTPS: alerts to the phone and commands from it
+//  Feature: 8 Wi-Fi (Part B: Telegram bot), 9 /hang demo
+//  Module : M4 External API, M7 Mobile interaction, M3 Multitasking
+//  Flow   : one task on core 0: send queued messages, then getUpdates long-poll,
+//           over one reused TLS connection checked against the Go Daddy G2 root.
+//           telegram_send() never blocks (queue; oldest dropped while offline).
+//           Only TELEGRAM_CHAT_ID is obeyed; commands become RemoteCommand events.
+// =========================================================
 #pragma once
 #include <Arduino.h>
 

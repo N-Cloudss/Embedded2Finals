@@ -1,3 +1,4 @@
+// security - see security.h
 #include "security.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -83,8 +84,23 @@ void setText(const char* title, const char* line1, const char* line2) {
   strlcpy(textLine2, line2, sizeof(textLine2));
 }
 
+// RGB LED (Feature 5): what the door does wins; otherwise BLOCKED blinks red.
+// Called from refreshDisplay, so keypad, card, button, web and Telegram
+// all reach the LED through the same path.
+DoorLed lastLed = DoorLed::Locked;
+void updateLed() {
+  DoorLed d = state == State::Open    ? DoorLed::Open
+            : state == State::Closing ? DoorLed::Closing
+            : blocked                 ? DoorLed::Blocked
+                                      : DoorLed::Locked;
+  if (d == lastLed) return;            // only changes go to the feedback queue
+  lastLed = d;
+  feedback_setDoor(d);
+}
+
 // Translate the current state into "what the OLED should show"
 void refreshDisplay() {
+  updateLed();
   DisplayModel m;
   strlcpy(m.title, textTitle, sizeof(m.title));
   strlcpy(m.line1, textLine1, sizeof(m.line1));
@@ -151,6 +167,7 @@ void openDoor(const char* who, const char* note) {
 
 void closeDoor(LogMethod cause, const char* note) {
   accessLog_add(cause, "-", "CLOSE", note);
+  feedback_play(Sound::DoorClose);
   latch_lock();                            // LOCKED only once the servo reports DoorClosed
   enterState(State::Closing, 0);
 }
@@ -158,7 +175,7 @@ void closeDoor(LogMethod cause, const char* note) {
 // ---------------- lockout (Feature 4) ----------------
 void setBlocked(bool on) {
   blocked = on;
-  storage_saveFlag(PREF_BLOCKED, on);   // a reboot must not clear the block
+  storage_saveFlag(PREF_BLOCKED, on);   // [M5 NVS] a reboot must not clear the block
 }
 
 void registerFailure(Method how, const char* reason, const char* detail) {
@@ -178,11 +195,11 @@ void registerFailure(Method how, const char* reason, const char* detail) {
                   TgButtons::StatusOnly);
     enterState(State::Blocked, 0);                     // no time limit
   } else if (failures >= FAILS_BEFORE_COOLDOWN) {
-    feedback_play(Sound::Fail);
+    feedback_denied();
     setText(reason, detail, "");
     enterState(State::Cooldown, COOLDOWN_MS);
   } else {
-    feedback_play(Sound::Fail);
+    feedback_denied();
     char tries[22];
     snprintf(tries, sizeof(tries), "%u tries left", triesLeft());
     showMessage(reason, detail[0] ? detail : tries, detail[0] ? tries : "", State::Locked);
@@ -197,7 +214,7 @@ void grantAccess(const AuthResult& user, Method how, bool wasBlocked) {
                 user.role == Role::Master ? "master" : "guest",
                 how == Method::Card ? "card" : "PIN");
 
-  // HOME/AWAY (Feature 7): master coming home ends AWAY, a guest does not
+  // HOME/AWAY: master coming home ends AWAY, a guest does not
   const char* note = "";
   const char* logNote = wasBlocked ? "unblocked by master card" : "";
   if (homeMode_isAway()) {
@@ -233,7 +250,7 @@ void handleAwayConfirm(const AuthResult& user, const char* uid) {
   }
 
   if (user.role != Role::Master) {        // guest: refused, not a failure
-    feedback_play(Sound::Fail);
+    feedback_denied();
     Serial.printf("[SEC] %s tried to set AWAY: master only\n", user.name);
     accessLog_add(LogMethod::Card, user.name, "DENIED", "AWAY needs the master card");
     showMessage("MASTER ONLY", "Guests cannot", "set AWAY mode", State::Locked);
@@ -258,7 +275,7 @@ void handleAccess(const AuthResult& user, Method how, const char* uid) {
       telegram_send(msg, TgButtons::None);
       grantAccess(user, how, true);
     } else {
-      feedback_play(Sound::Fail);
+      feedback_denied();
       accessLog_add(logMethod(how), user.role == Role::None ? "-" : user.name, "DENIED",
                     user.role == Role::None ? "unknown card while BLOCKED" : "system BLOCKED");
       char l1[22];
@@ -283,7 +300,7 @@ void handleAccess(const AuthResult& user, Method how, const char* uid) {
   }
 
   if (!user.scheduleOk) {               // guest outside hours: refused, not a failure
-    feedback_play(Sound::Fail);
+    feedback_denied();
     char l2[22];
     snprintf(l2, sizeof(l2), "Hours %s", user.hours);
     Serial.printf("[SEC] %s outside schedule (%s)\n", user.name, user.hours);
@@ -337,7 +354,6 @@ void editPin(char key) {
 // ---------------- event handlers ----------------
 void handleKey(char key) {
   if (updating) { Serial.println("[SEC] key ignored: firmware update running"); return; }
-  Serial.printf("[SEC] key '%c'\n", key);
   feedback_play(Sound::KeyBeep);   // every press gets a click, even if ignored
 
   switch (state) {
@@ -456,13 +472,13 @@ void handleLightChanged() {
   if (state == State::Locked) refreshDisplay();   // only the idle screen shows the bulb
 }
 
-// The mode may change from another task (Feature 8: Telegram, dashboard)
+// The mode may change from another task (Telegram, dashboard)
 void handleModeChanged(bool away) {
   if (away) awayMotionAlerted = false;   // a new AWAY period: the first motion alerts at once
   if (state == State::Locked) refreshDisplay();   // the idle screen shows HOME/AWAY
 }
 
-// Dashboard (later Telegram): same rules as the physical inputs
+// Dashboard and Telegram: same rules as the physical inputs
 void handleRemoteCommand(int32_t data) {
   RemoteCmd    cmd = remoteCmd_cmd(data);
   RemoteSource src = remoteCmd_source(data);
@@ -489,7 +505,10 @@ void handleRemoteCommand(int32_t data) {
         feedback_play(Sound::Success);
         accessLog_add(lm, who, "OPEN", "remote open");
         openDoor(src == RemoteSource::Web ? "Opened from web" : "Opened by Telegram", "");
-        reply("\xF0\x9F\x9A\xAA Door opening. It closes by itself after 60 s.");
+        char msg[64];
+        snprintf(msg, sizeof(msg), "\xF0\x9F\x9A\xAA Door opening. It closes by itself after %lu s.",
+                 (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
+        reply(msg);
       }
       break;
 
@@ -559,7 +578,7 @@ void handleRemoteCommand(int32_t data) {
       afterMessage = state;
       state = State::Message;
       refreshDisplay();
-      for (;;) vTaskDelay(pdMS_TO_TICKS(1000));   // never feeds the watchdog again
+      for (;;) vTaskDelay(pdMS_TO_TICKS(1000));   // [M2 Watchdog] never feeds again -> reboot
   }
 }
 
@@ -620,7 +639,7 @@ void handleOtaFinished(bool ok) {
     return;
   }
   updating = false;
-  feedback_play(Sound::Fail);
+  feedback_denied();
   char l1[22];
   strlcpy(l1, ota_lastError(), sizeof(l1));
   State base = (state == State::Open || state == State::Closing || state == State::Cooldown) ? state
@@ -645,11 +664,16 @@ void handleTick() {
         Serial.println("[SEC] AWAY confirm timed out, mode unchanged");
         enterState(State::Locked, 0);
         break;
-      case State::Open:
+      case State::Open: {
         Serial.printf("[SEC] door open %lu s: auto-close\n", (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
-        telegram_send("\xF0\x9F\x9A\xAA The door was left open: closed automatically after 60 s.", TgButtons::None);
-        closeDoor(LogMethod::System, "auto-close after 60 s");
+        char msg[80], note[32];
+        snprintf(msg, sizeof(msg), "\xF0\x9F\x9A\xAA The door was left open: closed automatically after %lu s.",
+                 (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
+        snprintf(note, sizeof(note), "auto-close after %lu s", (unsigned long)(DOOR_AUTO_CLOSE_MS / 1000));
+        telegram_send(msg, TgButtons::None);
+        closeDoor(LogMethod::System, note);
         break;
+      }
       case State::Message:
         enterState(afterMessage, 0);
         break;
@@ -661,6 +685,7 @@ void handleTick() {
     }
   } else if (ticksLeft % TICKS_PER_SECOND == 0) {
     bool closeWarning = state == State::Open && ticksLeft <= DOOR_CLOSE_WARN_MS / TICK_PERIOD_MS;
+    if (closeWarning) feedback_play(Sound::Tick);                     // soft beep: door closes soon
     if (closeWarning || state == State::Cooldown) refreshDisplay();   // countdown once per second
   }
 }
@@ -673,8 +698,8 @@ void securityTask(void*) {
     state    = State::Blocked;
     Serial.println("[SEC] BLOCKED state restored from flash");
   }
-  watchdog_register();
-  if (watchdog_wasReset()) {               // Feature 9: show why the board restarted
+  watchdog_register();   // [M2 Watchdog]
+  if (watchdog_wasReset()) {               // show why the board restarted
     const char* n = watchdog_resetNote();
     showMessage("WATCHDOG RESET", "Restarted itself", n[0] ? "(demo /hang)" : "a task was stuck",
                 state, WDT_MSG_MS);
@@ -687,7 +712,8 @@ void securityTask(void*) {
   Event e;
   for (;;) {
     watchdog_feed();
-    // Ticks arrive every 100 ms; the limit only guarantees a check-in
+    // [M3 Multitasking] sleep until an event arrives (ticks come every 100 ms;
+    // the limit only guarantees a watchdog check-in)
     if (!eventBus_receive(e, pdMS_TO_TICKS(WDT_WAIT_MS))) continue;
     switch (e.type) {
       case EventType::Key:          handleKey((char)e.data);   break;
@@ -719,6 +745,7 @@ SecurityStatus security_getStatus() {
 }
 
 void security_begin() {
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(securityTask, "security", TASK_STACK_SECURITY, nullptr,
                           TASK_PRIO_SECURITY, nullptr, APP_CORE);
 }

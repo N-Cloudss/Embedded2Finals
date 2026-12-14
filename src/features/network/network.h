@@ -1,21 +1,13 @@
-// =============================================================
-//  network  -  Wi-Fi, mDNS, NTP clock, web dashboard (Feature 8)
-//
-//  Everything runs in ONE network task on core 0 (next to the
-//  Wi-Fi stack), at the lowest priority. The door system on core 1
-//  never waits for it: with Wi-Fi down, PIN / card / button work
-//  exactly the same.
-//
-//  Dashboard (files in data/web/, served from LittleFS, all routes
-//  behind HTTP basic auth from secrets.h):
-//    GET  /              index.html (+ style.css, app.js)
-//    GET  /api/status    door, security, mode, light, time (JSON)
-//    GET  /api/log       newest LOG_RECENT log entries (JSON)
-//    POST /api/cmd       action=open|close|away|home|unblock|pir_on|pir_off
-//                        -> event bus
-//    GET  /log.csv       full access log download
-//    GET/POST /update    firmware upload page (ota module, Feature 10)
-// =============================================================
+// =========================================================
+//  network - Wi-Fi, mDNS, NTP clock and the web dashboard
+//  Feature: 8 Wi-Fi (Part A: dashboard, NTP, log download)
+//  Module : M7 Wi-Fi, M4 Webserver/API, M3 Multitasking
+//  Flow   : one task on core 0 at the lowest priority; the door on core 1 never waits
+//           for it and works the same offline. All routes need HTTP basic auth:
+//           GET / (data/web/), GET /api/status, GET /api/log, GET /log.csv,
+//           POST /api/cmd?action=open|close|away|home|unblock|pir_on|pir_off -> event bus,
+//           GET/POST /update (ota module)
+// =========================================================
 #pragma once
 #include <Arduino.h>
 

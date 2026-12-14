@@ -1,7 +1,9 @@
 #!/bin/bash
 # Upload data/ (users.json + web/) to the ESP32-S3's LittleFS partition.
+# If data/users.local.json exists (your real cards/PINs, git-ignored), it is
+# uploaded as /users.json instead of the example data/users.json.
 #
-#   tools/upload_data.sh [partition-scheme] [port]
+#   tools/upload_fs.sh [partition-scheme] [port]
 #     partition-scheme : must match the scheme the SKETCH was flashed with
 #                        (Arduino IDE: Tools > Partition Scheme). Default: default_8MB
 #                        default_8MB  = "8M with spiffs (3MB APP/1.5MB SPIFFS)"  <- this project
@@ -39,10 +41,21 @@ if lsof "$PORT" >/dev/null 2>&1; then
 fi
 
 IMG="$(mktemp -t littlefs).bin"
-trap 'rm -f "$IMG"' EXIT
+STAGE="$(mktemp -d -t littlefs_data)"
+trap 'rm -rf "$IMG" "$STAGE"' EXIT
+
+# Stage data/: the private users file replaces the example, and is never uploaded twice
+cp -R "$ROOT/data/." "$STAGE/"
+rm -f "$STAGE/users.local.json"
+if [ -f "$ROOT/data/users.local.json" ]; then
+  cp "$ROOT/data/users.local.json" "$STAGE/users.json"
+  echo "Using data/users.local.json as /users.json (real users)"
+else
+  echo "Using the EXAMPLE data/users.json (fake UIDs). Put real users in data/users.local.json"
+fi
 
 echo "Scheme $SCHEME: LittleFS at $OFFSET, size $SIZE"
-echo "Files:"; (cd "$ROOT/data" && find . -type f | sed 's|^\./|  |')
-"$MKLITTLEFS" -c "$ROOT/data" -p 256 -b 4096 -s "$((SIZE))" "$IMG" >/dev/null
+echo "Files:"; (cd "$STAGE" && find . -type f | sed 's|^\./|  |')
+"$MKLITTLEFS" -c "$STAGE" -p 256 -b 4096 -s "$((SIZE))" "$IMG" >/dev/null
 "$ESPTOOL" --chip esp32s3 --port "$PORT" --baud 921600 write-flash "$OFFSET" "$IMG"
 echo "Done. The board resets; Serial should print: [AUTH] users loaded from LittleFS: N users"

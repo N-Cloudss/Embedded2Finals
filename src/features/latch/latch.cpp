@@ -1,3 +1,4 @@
+// latch - see latch.h
 #include "latch.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -12,7 +13,6 @@ struct DoorCommand {
 
 Servo         servo;
 QueueHandle_t doorQueue = nullptr;
-volatile bool locked    = true;   // written by the door task, read by security
 
 void postDoorClosed() {
   Event e{EventType::DoorClosed, 0, ""};
@@ -30,12 +30,11 @@ void doorTask(void*) {
       xQueueReceive(doorQueue, &cmd, 0);
       if (current == cmd.targetDeg) break;
       current += (cmd.targetDeg > current) ? 1 : -1;
-      servo.write(current);
+      servo.write(current);   // [M6 PWM] 50 Hz servo pulse
       vTaskDelay(pdMS_TO_TICKS(cmd.stepMs));   // smooth sweep without blocking others
     }
 
     if (current == SERVO_CLOSED_DEG) {
-      locked = true;
       Serial.println("[DOOR] closed and locked");
       postDoorClosed();
     } else {
@@ -52,29 +51,25 @@ void sendCommand(int16_t target, uint32_t stepMs) {
 }  // namespace
 
 void latch_begin() {
-  doorQueue = xQueueCreate(DOOR_QUEUE_LENGTH, sizeof(DoorCommand));
-  // On the S3, ESP32Servo drives the servo with MCPWM, a different
-  // peripheral from the buzzer's LEDC, so tones never disturb the 50 Hz.
+  doorQueue = xQueueCreate(DOOR_QUEUE_LENGTH, sizeof(DoorCommand));   // [M3 Multitasking]
+  // [M6 PWM] on the S3, ESP32Servo uses MCPWM, a different peripheral
+  // from the buzzer's LEDC, so tones never disturb the 50 Hz signal.
   servo.setPeriodHertz(50);
   servo.attach(PIN_SERVO, SERVO_MIN_US, SERVO_MAX_US);
   servo.write(SERVO_CLOSED_DEG);   // start closed: no sweep, the old position is unknown
-  locked = true;
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(doorTask, "door", TASK_STACK_DOOR, nullptr,
                           TASK_PRIO_DOOR, nullptr, APP_CORE);
   Serial.printf("[DOOR] servo on GPIO %d, closed\n", PIN_SERVO);
 }
 
 void latch_unlock() {
-  locked = false;
-  Serial.println("[LATCH] opening");
+  Serial.println("[DOOR] opening");
   sendCommand(SERVO_OPEN_DEG, SERVO_OPEN_STEP_MS);
 }
 
 void latch_lock() {
-  Serial.println("[LATCH] closing");
+  Serial.println("[DOOR] closing");
   sendCommand(SERVO_CLOSED_DEG, SERVO_CLOSE_STEP_MS);
 }
 
-bool latch_isLocked() {
-  return locked;
-}

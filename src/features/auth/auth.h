@@ -1,12 +1,11 @@
-// =============================================================
-//  auth  -  "who is this PIN / card, and may they enter now?"
-//
-//  Users come from users.json in LittleFS (loaded once at boot):
-//    { "uid": "A1B2C3D4", "name": "Owner", "role": "master", "pin": "1234" }
-//    { ..., "role": "guest", "hours": "08:00-17:00" }
-//  A PIN carries the same role as its owner's card.
-//  auth only answers questions; security decides what happens.
-// =============================================================
+// =========================================================
+//  auth - answers "who is this PIN / card, and may they enter now?"
+//  Feature: 2 RFID unlock with roles (guest hours use the NTP clock of Feature 8)
+//  Module : M5 Nonvolatile storage (users.json in LittleFS)
+//  Flow   : users.json is read once at boot -> RAM table -> auth_checkPin / auth_checkCard.
+//           A PIN carries the same role as its owner's card. auth only answers;
+//           security decides what happens.
+// =========================================================
 #pragma once
 #include <Arduino.h>
 #include "../../config/config.h"

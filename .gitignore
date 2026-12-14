@@ -1,5 +1,6 @@
-# Wi-Fi / Telegram credentials - never commit
+# Credentials and real user data - never commit
 src/config/secrets.h
+data/users.local.json
 
 # Build output
 build/

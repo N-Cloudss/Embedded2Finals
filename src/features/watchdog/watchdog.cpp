@@ -1,3 +1,4 @@
+// watchdog - see watchdog.h
 #include "watchdog.h"
 #include "../../config/config.h"
 #include "../access_log/access_log.h"
@@ -47,7 +48,7 @@ void watchdog_begin() {
   Serial.printf("[WDT] reset reason: %s\n", reasonName(r));
   if (wdtReset) Serial.printf("[WDT] !! restarted by the watchdog %s\n", note);
 
-  // The Arduino core already started the TWDT (5 s, core 0 idle only).
+  // [M2 Watchdog] the core already started the TWDT (5 s, core 0 idle only).
   // Reconfigure it: our timeout, reboot on timeout, both idle tasks watched.
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   esp_task_wdt_config_t cfg = {
@@ -64,11 +65,11 @@ void watchdog_begin() {
 }
 
 void watchdog_register() {
-  if (esp_task_wdt_add(nullptr) == ESP_OK)
+  if (esp_task_wdt_add(nullptr) == ESP_OK)   // [M2 Watchdog] watch the calling task
     Serial.printf("[WDT] watching task '%s'\n", pcTaskGetName(nullptr));
 }
 
-void watchdog_feed() { esp_task_wdt_reset(); }
+void watchdog_feed() { esp_task_wdt_reset(); }   // [M2 Watchdog] "still alive"
 
 void watchdog_noteHang(const char* task) {
   strlcpy(hangNote.task, task, sizeof(hangNote.task));

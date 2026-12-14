@@ -1,3 +1,4 @@
+// ota - see ota.h
 #include "ota.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -15,8 +16,8 @@
 #error "secrets.h needs OTA_PASSWORD, WEB_USER and WEB_PASSWORD (see secrets_example.h)"
 #endif
 
-// Tell the Arduino core NOT to accept a new image at boot by itself:
-// ota_poll() does it after the firmware has run OTA_CONFIRM_MS.
+// [M8 OTA] rollback: tell the core NOT to accept a new image at boot by
+// itself; ota_poll() does it after the firmware has run OTA_CONFIRM_MS.
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
 extern "C" bool verifyRollbackLater() { return true; }
 #endif
@@ -153,6 +154,7 @@ void handleUpload() {
       total = (size_t)srv->header("X-OTA-Size").toInt();
       busy = true;
       Serial.printf("[OTA] receiving %s (%u bytes)\n", up.filename.c_str(), (unsigned)total);
+      // [M8 OTA] write into the inactive app slot
       if (!Update.begin(total ? total : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
         busy = false;                    // not started: nothing to undo
         snprintf(error, sizeof(error), "%s", Update.errorString());
@@ -180,11 +182,11 @@ void handleUpload() {
 
     case UPLOAD_FILE_END:
       if (!started) return;
-      // end(true): accept the received length, then check the image
+      // [M8 OTA] end(true): accept the received length, then check the image
       // (magic byte, chip type, SHA-256) before switching the boot slot
       if (!Update.end(true)) { fail(Update.errorString()); return; }
       success = true;
-      storage_saveFlag(PREF_OTA_PENDING, true);
+      storage_saveFlag(PREF_OTA_PENDING, true);   // [M5 NVS]
       Serial.printf("[OTA] image OK (%u bytes), new firmware boots next\n", (unsigned)up.totalSize);
       accessLog_add(LogMethod::Web, "Dashboard", "OTA OK", "rebooting into new firmware");
       post(EventType::OtaFinished, 1, pdMS_TO_TICKS(50));
@@ -225,7 +227,7 @@ void ota_begin() {
   esp_ota_img_states_t st;
   bool pending = esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
   Serial.printf("[OTA] firmware %s running from %s%s\n", FIRMWARE_VERSION, running->label,
-                pending ? " (NEW: kept only after it runs 30 s; a crash before that rolls back)" : "");
+                pending ? " (NEW: on probation; a crash before the confirm time rolls back)" : "");
 }
 
 void ota_addRoutes(WebServer& server, bool (*requireAuth)()) {
@@ -233,7 +235,7 @@ void ota_addRoutes(WebServer& server, bool (*requireAuth)()) {
   authOk = requireAuth;
   const char* headers[] = {"X-OTA-Password", "X-OTA-Size"};
   server.collectHeaders(headers, 2);      // WebServer drops other headers otherwise
-  server.on("/update", HTTP_GET,  handlePage);
+  server.on("/update", HTTP_GET,  handlePage);   // [M4 Webserver]
   server.on("/update", HTTP_POST, handleDone, handleUpload);
 }
 
@@ -245,7 +247,7 @@ void ota_poll() {
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
   if (esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
-    esp_ota_mark_app_valid_cancel_rollback();
+    esp_ota_mark_app_valid_cancel_rollback();   // [M8 OTA] keep the new firmware
     Serial.println("[OTA] new firmware confirmed (rollback cancelled)");
   }
 

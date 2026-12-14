@@ -1,3 +1,4 @@
+// light - see light.h
 #include "light.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -20,7 +21,7 @@ volatile bool lightOn    = false;
 volatile bool pirEnabled = true;
 volatile bool pirRearm   = false;   // PIR switched back on: re-read OUT as a fresh start
 
-// ---- LEDC wrappers: the API changed between core 2.x and 3.x ----
+// [M6 PWM] LEDC setup; the API changed between core 2.x and 3.x
 bool ledAttach() {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   return ledcAttachChannel(PIN_MASTER_LIGHT, LIGHT_LEDC_FREQ_HZ, LIGHT_LEDC_RES_BITS, LIGHT_LEDC_CHANNEL);
@@ -68,7 +69,7 @@ void lightTask(void*) {
       motion = msg == LightMsg::MotionStart;
       if (msg == LightMsg::ForceOff) {
         if (lightOn) Serial.println("[LIGHT] PIR switched off, fading out");
-        target = 0;                               // fade out now, no 30 s wait
+        target = 0;                               // fade out now, no waiting
       } else if (motion) {
         target = LEVEL_MAX;                       // also cancels a fade-out in progress
         if (!lightOn) {
@@ -77,7 +78,7 @@ void lightTask(void*) {
           postEvent(EventType::LightChanged, 1);
         }
       } else {
-        offAtMs = millis() + MASTER_LIGHT_ON_MS;  // 30 s count from the LAST motion
+        offAtMs = millis() + MASTER_LIGHT_ON_MS;  // counted from the LAST motion
       }
     }
 
@@ -111,7 +112,7 @@ void pirTask(void*) {
       continue;
     }
     if (pirRearm) { pirRearm = false; last = false; }
-    bool now = digitalRead(PIN_PIR) == HIGH;
+    bool now = digitalRead(PIN_PIR) == HIGH;   // [M1 Interfacing] PIR digital input
     if (now != last) {
       last = now;
       Serial.println(now ? "[PIR] motion" : "[PIR] motion stopped");
@@ -124,7 +125,7 @@ void pirTask(void*) {
 }  // namespace
 
 void light_begin() {
-  lightQueue = xQueueCreate(LIGHT_QUEUE_LENGTH, sizeof(LightMsg));
+  lightQueue = xQueueCreate(LIGHT_QUEUE_LENGTH, sizeof(LightMsg));   // [M3 Multitasking]
   pirEnabled = !storage_loadFlag(PREF_PIR_OFF, false);
   if (!pirEnabled) Serial.println("[PIR] disabled (saved setting), light stays off");
   pinMode(PIN_PIR, INPUT);   // HC-SR501 drives OUT actively, no pull resistor needed
@@ -133,9 +134,11 @@ void light_begin() {
     Serial.printf("[LIGHT] LEDC setup FAILED on GPIO %d\n", PIN_MASTER_LIGHT);
   } else {
     ledWrite(0);
+    // [M3 Multitasking] own FreeRTOS task
     xTaskCreatePinnedToCore(lightTask, "light", TASK_STACK_LIGHT, nullptr,
                             TASK_PRIO_LIGHT, nullptr, APP_CORE);
   }
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(pirTask, "pir", TASK_STACK_PIR, nullptr,
                           TASK_PRIO_PIR, nullptr, APP_CORE);
 }
@@ -149,7 +152,7 @@ void light_onMotion(bool active) {
 void light_setPirEnabled(bool on) {
   if (pirEnabled == on) return;
   pirEnabled = on;
-  storage_saveFlag(PREF_PIR_OFF, !on);
+  storage_saveFlag(PREF_PIR_OFF, !on);   // [M5 NVS]
   Serial.printf("[PIR] %s\n", on ? "enabled" : "disabled, light off");
   if (on) {
     pirRearm = true;                           // someone already there counts as motion

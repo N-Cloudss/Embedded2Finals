@@ -1,24 +1,13 @@
-// =============================================================
-//  ota  -  firmware update over Wi-Fi (Feature 10, module M8)
-//
-//  GET  /update  upload page (built into the firmware, so it works
-//                even when LittleFS / data/ is broken)
-//  POST /update  the .bin; needs the dashboard login AND the
-//                OTA_PASSWORD header, checked before any flash write
-//
-//  Why a failed update cannot brick the board:
-//   1. The new image is written to the OTHER app slot (app0/app1).
-//      The running firmware is never touched; only a complete image
-//      that passes the checksum/chip check is marked for boot.
-//   2. Rollback: the new firmware boots "pending verify" and marks
-//      itself valid only after running OTA_CONFIRM_MS. A crash or
-//      watchdog reset before that makes the bootloader return to
-//      the old firmware.
-//
-//  The upload runs inside the network task (core 0). Progress is
-//  posted on the event bus; security closes the door, ignores the
-//  keypad/RFID and shows "UPDATING x%".
-// =============================================================
+// =========================================================
+//  ota - firmware update over Wi-Fi at /update, with automatic rollback
+//  Feature: 10 OTA
+//  Module : M8 OTA, M4 Webserver
+//  Flow   : GET /update (page built into the firmware), POST /update (.bin; needs the
+//           dashboard login AND the OTA_PASSWORD header, checked before any flash write).
+//           The image goes to the OTHER app slot; only a complete, verified image is
+//           booted. The new firmware marks itself valid after OTA_CONFIRM_MS; a crash or
+//           reset before that returns to the old one. Progress -> event bus -> OLED.
+// =========================================================
 #pragma once
 #include <Arduino.h>
 #include <WebServer.h>

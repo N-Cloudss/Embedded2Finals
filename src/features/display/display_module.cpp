@@ -1,3 +1,4 @@
+// display_module - see display_module.h
 #include "display_module.h"
 #include "../../config/config.h"
 #include "../../core/i2c_bus.h"
@@ -163,7 +164,7 @@ void drawBlocked() {
   drawCentered("Master card only", 48, 1);
 }
 
-// Firmware upload (Feature 10): title, percent and a progress bar
+// Firmware upload: title, percent and a progress bar
 void drawUpdating(const DisplayModel& m) {
   drawTitle(m.title, 4);
   oled.drawFastHLine(0, 24, OLED_WIDTH, SSD1306_WHITE);
@@ -193,7 +194,7 @@ void render(const DisplayModel& m) {
 }
 
 void displayTask(void*) {
-  watchdog_register();
+  watchdog_register();   // [M2 Watchdog]
   for (;;) {
     watchdog_feed();
     // Wait for a display_show(), but wake every WDT_WAIT_MS to check in
@@ -214,7 +215,7 @@ void displayTask(void*) {
 }  // namespace
 
 bool display_begin() {
-  modelMutex = xSemaphoreCreateMutex();
+  modelMutex = xSemaphoreCreateMutex();   // [M3 Multitasking] model shared between tasks
 
   i2cBus_lock();
   // periphBegin = false: Wire was already started by i2cBus_begin()
@@ -222,6 +223,7 @@ bool display_begin() {
   i2cBus_unlock();
   if (!ok) return false;
 
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(displayTask, "display", TASK_STACK_DISPLAY, nullptr,
                           TASK_PRIO_DISPLAY, &displayTaskHandle, APP_CORE);
   display_show(DisplayModel{});   // boot screen

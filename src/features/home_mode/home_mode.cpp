@@ -1,3 +1,4 @@
+// home_mode - see home_mode.h
 #include "home_mode.h"
 #include "../../core/event_bus.h"
 #include "../storage/storage.h"
@@ -13,7 +14,7 @@ volatile Mode mode = Mode::Home;
 void setMode(Mode next, ModeSource source) {
   if (mode == next) return;                  // nothing changes, no flash write
   mode = next;
-  storage_saveFlag(PREF_AWAY, next == Mode::Away);
+  storage_saveFlag(PREF_AWAY, next == Mode::Away);   // [M5 NVS]
   Serial.printf("[MODE] %s (by %s)\n", next == Mode::Away ? "AWAY" : "HOME",
                 homeMode_sourceName(source));
 
@@ -36,7 +37,6 @@ void homeMode_begin() {
   Serial.printf("[MODE] restored: %s\n", mode == Mode::Away ? "AWAY" : "HOME");
 }
 
-Mode homeMode_get()                      { return mode; }
 bool homeMode_isAway()                   { return mode == Mode::Away; }
 void homeMode_setAway(ModeSource source) { setMode(Mode::Away, source); }
 void homeMode_setHome(ModeSource source) { setMode(Mode::Home, source); }

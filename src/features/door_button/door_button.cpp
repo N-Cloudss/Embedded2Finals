@@ -1,3 +1,4 @@
+// door_button - see door_button.h
 #include "door_button.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -6,6 +7,7 @@ namespace {
 
 TaskHandle_t buttonTaskHandle = nullptr;
 
+// [M1 Interfacing] external interrupt: only wake the task
 void IRAM_ATTR onButtonInterrupt() {
   BaseType_t higherPrioWoken = pdFALSE;
   vTaskNotifyGiveFromISR(buttonTaskHandle, &higherPrioWoken);
@@ -35,7 +37,7 @@ void buttonTask(void*) {
 
 void door_button_begin() {
   pinMode(PIN_DOOR_BUTTON, INPUT_PULLUP);
-  // Task must exist before the interrupt can notify it
+  // [M3 Multitasking] the task must exist before the interrupt can notify it
   xTaskCreatePinnedToCore(buttonTask, "button", TASK_STACK_BUTTON, nullptr,
                           TASK_PRIO_BUTTON, &buttonTaskHandle, APP_CORE);
   attachInterrupt(digitalPinToInterrupt(PIN_DOOR_BUTTON), onButtonInterrupt, FALLING);

@@ -1,3 +1,4 @@
+// rfid - see rfid.h
 #include "rfid.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -22,7 +23,7 @@ void rfidTask(void*) {
   char     lastUid[UID_STR_LEN + 1] = "";
   uint32_t lastSeenMs = 0;
 
-  watchdog_register();
+  watchdog_register();   // [M2 Watchdog]
   for (;;) {
     watchdog_feed();
     vTaskDelay(pdMS_TO_TICKS(RFID_POLL_MS));
@@ -46,7 +47,8 @@ void rfidTask(void*) {
 }  // namespace
 
 bool rfid_begin() {
-  SPI.begin(PIN_RFID_SCK, PIN_RFID_MISO, PIN_RFID_MOSI, PIN_RFID_SS);   // S3: any pins via GPIO matrix
+  // [M1 Interfacing] SPI on any pins through the S3 GPIO matrix
+  SPI.begin(PIN_RFID_SCK, PIN_RFID_MISO, PIN_RFID_MOSI, PIN_RFID_SS);
   reader.PCD_Init();
 
   // 0x91/0x92 = genuine RC522, 0x88/0xB2 = common clones; 0x00/0xFF = no answer
@@ -55,6 +57,7 @@ bool rfid_begin() {
   Serial.printf("[RFID] RC522 ready (version 0x%02X)\n", version);
 
   reader.PCD_SetAntennaGain(MFRC522::RxGain_max);   // better range on breadboard antennas
+  // [M3 Multitasking] own FreeRTOS task
   xTaskCreatePinnedToCore(rfidTask, "rfid", TASK_STACK_RFID, nullptr,
                           TASK_PRIO_RFID, nullptr, APP_CORE);
   return true;

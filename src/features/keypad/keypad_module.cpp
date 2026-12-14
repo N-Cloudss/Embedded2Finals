@@ -1,3 +1,4 @@
+// keypad_module - see keypad_module.h
 #include "keypad_module.h"
 #include "../../config/config.h"
 #include "../../core/event_bus.h"
@@ -13,20 +14,20 @@ const char KEYMAP[4][4] = {
   {'*', '0', '#', 'D'},
 };
 
-// Idle pattern: rows (P0..P3) driven LOW, columns (P4..P7) HIGH as inputs.
-// Pressing any key pulls a column LOW -> the PCF8574 raises its INT line.
+// Idle: rows (P0..P3) LOW, columns (P4..P7) HIGH as inputs, so any key
+// pulls a column LOW and the PCF8574 raises its INT line.
 constexpr uint8_t IDLE_PATTERN = 0xF0;
 
 TaskHandle_t keypadTaskHandle = nullptr;
 
-// ---- External interrupt: only wake the task, no I2C inside an ISR ----
+// [M1 Interfacing] external interrupt: only wake the task, no I2C inside an ISR
 void IRAM_ATTR onKeypadInterrupt() {
   BaseType_t higherPrioWoken = pdFALSE;
   vTaskNotifyGiveFromISR(keypadTaskHandle, &higherPrioWoken);
   if (higherPrioWoken) portYIELD_FROM_ISR();
 }
 
-// ---- Raw PCF8574 access (caller must hold the I2C lock) ----
+// Raw PCF8574 access (caller holds the I2C lock)
 void pcfWrite(uint8_t value) {
   Wire.beginTransmission(PCF8574_ADDR);
   Wire.write(value);
@@ -49,14 +50,14 @@ char scanMatrix() {
       if (cols & (1 << col)) { key = KEYMAP[row][col]; break; }
     }
   }
-  pcfWrite(IDLE_PATTERN);  // back to idle
+  pcfWrite(IDLE_PATTERN);
   pcfRead();               // reading clears the PCF8574 INT line
   i2cBus_unlock();
   return key;
 }
 
 void keypadTask(void*) {
-  watchdog_register();
+  watchdog_register();   // [M2 Watchdog]
   char lastKey = 0;   // key currently held (0 = none), so one press = one event
   for (;;) {
     watchdog_feed();
@@ -98,7 +99,7 @@ bool keypad_begin() {
   pcfRead();
   i2cBus_unlock();
 
-  // Task must exist before the interrupt can notify it
+  // [M3 Multitasking] the task must exist before the interrupt can notify it
   xTaskCreatePinnedToCore(keypadTask, "keypad", TASK_STACK_KEYPAD, nullptr,
                           TASK_PRIO_KEYPAD, &keypadTaskHandle, APP_CORE);
 

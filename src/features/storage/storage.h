@@ -1,11 +1,10 @@
-// =============================================================
-//  storage  -  NONVOLATILE STORAGE
-//  LittleFS : files uploaded from data/ (users.json, later the
-//             access log and dashboard files).
-//  Preferences (NVS): small flags that must survive a reboot,
-//             e.g. "blocked" so a power cycle cannot bypass the
-//             lockout.
-// =============================================================
+// =========================================================
+//  storage - nonvolatile storage: LittleFS files + Preferences (NVS) values
+//  Feature: 2, 4, 7, 8, 10 (users, block state, mode, log, firmware version)
+//  Module : M5 Nonvolatile storage
+//  Flow   : LittleFS: files uploaded from data/ (users.json, dashboard) + access log.
+//           Preferences: small values that must survive a reboot (blocked, away, pir_off, fw_ver).
+// =========================================================
 #pragma once
 #include <Arduino.h>
 

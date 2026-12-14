@@ -1,16 +1,12 @@
-// =============================================================
-//  Root certificate for api.telegram.org (HTTPS, no setInsecure)
-//
-//  Chain served by Telegram (checked 2026-12-08):
-//    api.telegram.org
-//     -> GoDaddy TLS Intermediate CA DV - R1v1
-//     -> GoDaddy TLS Root CA - R1 (cross-signed by G2)
-//     -> Go Daddy Root Certificate Authority - G2   <- trusted here
-//  G2 valid until 2037-12-31.
-//  SHA-256 45:14:0B:32:47:EB:9C:C8:C5:B4:F0:D7:B5:30:91:F7:32:92:08:9E:6E:5A:63:E2:74:9D:D3:AC:A9:19:8E:DA
-//  If Telegram ever changes CA, the Serial log shows TLS errors:
-//  re-check with  openssl s_client -connect api.telegram.org:443 -showcerts
-// =============================================================
+// =========================================================
+//  telegram_cert - root certificate for api.telegram.org (HTTPS without setInsecure)
+//  Feature: 8 Wi-Fi (Telegram bot)
+//  Module : M4 External API
+//  Flow   : chain: api.telegram.org -> GoDaddy TLS Intermediate CA DV - R1v1
+//           -> GoDaddy TLS Root CA - R1 -> Go Daddy Root Certificate Authority - G2 (here,
+//           valid until 2037-12-31). If Telegram changes CA, Serial shows TLS errors:
+//           re-check with  openssl s_client -connect api.telegram.org:443 -showcerts
+// =========================================================
 #pragma once
 
 static const char TELEGRAM_ROOT_CA[] =

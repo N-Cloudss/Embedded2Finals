@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the firmware file for OTA (Feature 10).
+# Build the firmware file for an OTA update (Feature 10, module M8).
 #   tools/build_bin.sh            -> version from config.h
 #   tools/build_bin.sh 1.0.1      -> test build that reports version 1.0.1
 # Output: build/esp32.esp32.esp32s3/SmartAccessHub.ino.bin  (upload THIS file at /update;

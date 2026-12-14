@@ -1,14 +1,11 @@
-// =============================================================
-//  access_log  -  access_log.csv in LittleFS (Feature 8)
-//
-//  Columns: time,name,method,result,note
-//  accessLog_add() is safe from any task and returns at once:
-//  the entry goes to a RAM ring (newest LOG_RECENT, for the
-//  dashboard) and to a queue; the log task writes the file, so a
-//  slow flash write never delays the security task.
-//  At LOG_MAX_BYTES the file is renamed to access_log.old.csv and
-//  a new one starts (at most ~2 x 50 KB of flash).
-// =============================================================
+// =========================================================
+//  access_log - access_log.csv in LittleFS (who, method, result, time)
+//  Feature: 8 Wi-Fi (access log, shown on the dashboard and in Telegram /log)
+//  Module : M5 Nonvolatile storage, M3 Multitasking
+//  Flow   : accessLog_add() from any task -> RAM ring (newest LOG_RECENT) + queue
+//           -> log task appends the file, so a slow flash write never delays security.
+//           At LOG_MAX_BYTES the file becomes access_log.old.csv and a new one starts.
+// =========================================================
 #pragma once
 #include <Arduino.h>
 

@@ -1,3 +1,4 @@
+// telegram - see telegram.h
 #include "telegram.h"
 #include "telegram_cert.h"
 #include "../../config/config.h"
@@ -35,7 +36,7 @@ HTTPClient       http;
 int32_t          nextUpdate = 0;      // getUpdates offset (confirms handled updates)
 
 // ---------------- HTTPS ----------------
-// POST a JSON body to a Bot API method. Returns the HTTP code (<= 0 = network error).
+// [M4 External API] POST a JSON body to a Bot API method. Returns the HTTP code (<= 0 = network error).
 // The watchdog is fed between the steps; each step has its own time limit
 // (TCP connect, TLS handshake, reply), all well under WDT_TIMEOUT_S.
 int apiCall(const char* method, const JsonDocument& body, JsonDocument* reply) {
@@ -165,7 +166,7 @@ void postRemote(RemoteCmd cmd) {
   // security replies with the real outcome via telegram_send()
 }
 
-// cmd = "/status", "open_yes", ... ; msgDate = unix time of the message the button sits on (0 = typed)
+// [M7 Mobile control] cmd = "/status", "open_yes", ... ; msgDate = unix time of the message the button sits on (0 = typed)
 void handleCommand(String cmd, const char* from, uint32_t msgDate) {
   int at = cmd.indexOf('@');                  // "/status@MyBot" in group-style commands
   if (at > 0) cmd = cmd.substring(0, at);
@@ -298,8 +299,8 @@ void registerCommands() {
 }
 
 void telegramTask(void*) {
-  watchdog_register();
-  tls.setCACert(TELEGRAM_ROOT_CA);
+  watchdog_register();               // [M2 Watchdog]
+  tls.setCACert(TELEGRAM_ROOT_CA);   // certificate checked, no setInsecure
   tls.setHandshakeTimeout(TG_HANDSHAKE_S);
   http.setReuse(true);
   http.setTimeout(TG_READ_MS);
@@ -345,7 +346,7 @@ void telegramTask(void*) {
 }  // namespace
 
 void telegram_begin() {
-  outQueue = xQueueCreate(TG_OUT_QUEUE_LENGTH, sizeof(OutMsg));
+  outQueue = xQueueCreate(TG_OUT_QUEUE_LENGTH, sizeof(OutMsg));   // [M3 Multitasking]
   xTaskCreatePinnedToCore(telegramTask, "telegram", TASK_STACK_TELEGRAM, nullptr,
                           TASK_PRIO_TELEGRAM, nullptr, NET_CORE);
 }

@@ -1,19 +1,13 @@
-// =============================================================
-//  watchdog  -  Task Watchdog Timer (Feature 9, module M2)
-//
-//  The ESP-IDF Task Watchdog (TWDT) reboots the chip when a
-//  registered task stops checking in for WDT_TIMEOUT_S seconds.
-//  Watched: security, keypad, rfid, display, network, telegram.
-//  Each of them calls watchdog_register() once and watchdog_feed()
-//  on every loop, and never blocks longer than WDT_WAIT_MS, so a
-//  silent task really is a stuck task.
-//  The idle tasks of both cores are watched too: a task stuck in
-//  a busy loop starves its core's idle task and is caught as well.
-//
-//  After a watchdog reboot the reason is shown (OLED by security,
-//  Serial, access log, Telegram). Blocked state and HOME/AWAY are
-//  in Preferences, so they come back unchanged.
-// =============================================================
+// =========================================================
+//  watchdog - Task Watchdog Timer (TWDT): reboots the chip when a watched task hangs
+//  Feature: 9 Watchdog
+//  Module : M2 Watchdog
+//  Flow   : watched tasks (security, keypad, rfid, display, feedback, network, telegram)
+//           call watchdog_register() once and watchdog_feed() every loop, and never block
+//           longer than WDT_WAIT_MS -> silent for WDT_TIMEOUT_S = stuck -> reboot.
+//           Boot: reset reason -> OLED, Serial, access log, Telegram. Block state and
+//           HOME/AWAY are in Preferences, so they come back unchanged.
+// =========================================================
 #pragma once
 #include <Arduino.h>
 

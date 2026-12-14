@@ -1,8 +1,10 @@
-// =============================================================
-//  i2c_bus  -  shared I2C bus + mutex
-//  The OLED (display task) and PCF8574 (keypad task) share the
-//  same wires, so every I2C transaction must hold this lock.
-// =============================================================
+// =========================================================
+//  i2c_bus - shared I2C bus (OLED + PCF8574 keypad) guarded by a mutex
+//  Feature: 1 PIN unlock (keypad + OLED)
+//  Module : M1 External interfacing, M3 Multitasking
+//  Flow   : the display task and the keypad task use the same wires,
+//           so every transaction holds i2cBus_lock() / i2cBus_unlock().
+// =========================================================
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>

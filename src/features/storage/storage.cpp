@@ -1,3 +1,4 @@
+// storage - see storage.h
 #include "storage.h"
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -37,7 +38,7 @@ bool storage_begin() {
   printPartitions();
   // formatOnFail = true: a blank chip gets an empty file system instead of
   // a dead mount. Upload data/ afterwards to put users.json on it.
-  if (!LittleFS.begin(true)) {
+  if (!LittleFS.begin(true)) {   // [M5 NVS] LittleFS
     Serial.println("[STORAGE] LittleFS mount failed");
     return false;
   }
@@ -50,7 +51,7 @@ bool storage_begin() {
 // safe to call from any task without sharing an open handle.
 bool storage_loadFlag(const char* key, bool fallback) {
   Preferences prefs;
-  prefs.begin(PREFS_NAMESPACE, true);    // read-only
+  prefs.begin(PREFS_NAMESPACE, true);    // [M5 NVS] Preferences, read-only
   bool v = prefs.getBool(key, fallback);
   prefs.end();
   return v;
@@ -59,7 +60,7 @@ bool storage_loadFlag(const char* key, bool fallback) {
 void storage_saveFlag(const char* key, bool value) {
   Preferences prefs;
   prefs.begin(PREFS_NAMESPACE, false);
-  prefs.putBool(key, value);
+  prefs.putBool(key, value);   // [M5 NVS] survives reboot and power loss
   prefs.end();
 }
 
