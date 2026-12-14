@@ -185,20 +185,6 @@ the old firmware; a new firmware that crashes within 30 s is rolled back automat
 **Demo timing**: `DEMO_MODE = true` in `config.h` shortens the auto-close to 15 s, the master light to 10 s
 and the PIR warm-up to 10 s.
 
-## Demo guide (~5 minutes)
-1. **Boot** (30 s): OLED boot screen with the version, RGB self-test, tones; phone gets "System online".
-2. **Access** (1 min): master card -> OPEN (green), button -> CLOSING (blue) -> LOCKED (red). Guest PIN -> OPEN.
-   Unknown card -> UID shown.
-3. **Lockout** (1 min): three wrong PINs -> retry, cooldown, BLOCKED (blinking red, Telegram alert).
-   Press RST -> still BLOCKED. Master card unblocks.
-4. **AWAY + light** (1 min): `A` + master card -> AWAY. Wave at the PIR -> light fades on, Telegram motion
-   alert. Tap **Set HOME** in Telegram.
-5. **Phone control** (1 min): dashboard Open/Close; Telegram `/open` -> **Yes, open**; `/log`.
-6. **Reliability** (30 s): Telegram `/hang` -> board reboots by itself ~10 s later and comes back with the
-   same block/mode state. Optionally show an OTA upload (version changes on the boot screen).
-
-Step-by-step checks: [docs/test_checklist.md](docs/test_checklist.md).
-
 ## Limitations and future work
 - The servo stands for an automatic door motor; there is **no obstacle sensor** (IR beam), so the door can
   close on someone. Only the inside button reverses it.
